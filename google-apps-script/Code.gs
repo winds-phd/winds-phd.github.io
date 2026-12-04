@@ -552,6 +552,7 @@ function istDate_(date, time) { return Utilities.parseDate(date + " " + (time ||
 function istToday_() { return Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd"); }
 function istHour_() { return Number(Utilities.formatDate(new Date(), TZ, "H")); }
 function plusDays_(date, n) { return Utilities.formatDate(new Date(istDate_(date, "12:00").getTime() + n * 864e5), TZ, "yyyy-MM-dd"); }
+function fmtDate_(date) { return Utilities.formatDate(istDate_(date, "12:00"), TZ, "d MMM"); }
 function niceWhen_(date, time) { return Utilities.formatDate(istDate_(date, time || "00:00"), TZ, time ? "EEE d MMM yyyy, h:mm a" : "EEE d MMM yyyy"); }
 
 /* Recurring meetings: the next occurrence (not cancelled, not past the end date) that hasn't started yet. */
@@ -1122,6 +1123,8 @@ function cleanReport_(u, week, cur, d) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(week) || new Date(week + "T00:00:00Z").getUTCDay() !== 1) fail_("invalid-argument", "A weekly report belongs to a week starting on Monday.");
   const t = x => String(x || "").trim().slice(0, 2000);
   if (u.role === "student") {
+    const today = istToday_(), thisMon = addDaysStr_(today, -((new Date(today + "T00:00:00Z").getUTCDay() + 6) % 7));
+    if (week > thisMon || week < addDaysStr_(thisMon, -7)) fail_("invalid-argument", "You can fill in this week's or last week's report only.");
     const out = { done: t(d.done), next: t(d.next), blockers: t(d.blockers), submittedAt: cur && cur.submittedAt ? cur.submittedAt : Date.now(), updatedAt: Date.now() };
     if (!out.done && !out.next) fail_("invalid-argument", "Write what you did this week and what's next.");
     ["supComment", "supCommentAt"].forEach(k => { if (cur && cur[k]) out[k] = cur[k]; });
@@ -1129,6 +1132,22 @@ function cleanReport_(u, week, cur, d) {
   }
   const out = Object.assign({}, cur || {}, { supComment: t(d.supComment), supCommentAt: Date.now() });
   return out;
+}
+function remindLastWeek_(today) {
+  const monday = addDaysStr_(today, -7), sunday = addDaysStr_(today, -1), props = PropertiesService.getScriptProperties(), flag = "RPT_LATE_" + monday;
+  if (props.getProperty(flag)) return 0;
+  props.setProperty(flag, "1");
+  const label = fmtDate_(monday) + " – " + fmtDate_(sunday);
+  let n = 0;
+  loadDocs_().list.filter(d => /^students\/[^/]+$/.test(d.path) && (d.data || {}).status !== "alumni").forEach(d => {
+    const key = d.path.slice(9), s = d.data || {};
+    const joined = s.labJoined || (s.createdAt > 1e12 ? Utilities.formatDate(new Date(s.createdAt), TZ, "yyyy-MM-dd") : "");
+    if (joined && joined > sunday) return;   // joined after that week
+    if (getDoc_("students/" + key + "/reports/" + monday)) return;
+    if (sendMail_(studentEmail_(key), "Last week's progress report is pending", studentName_(key), ["Your weekly progress report for last week (" + label + ") hasn't been filled in yet.", "Please fill it in today: open the Progress tab on the site and choose \u201cFill last week's report\u201d. Three short lines: what you did, what's next, and anything blocking you."], STUDENT_LINK_())) n++;
+    safely_(() => logActivity_({ actor: "system", actorName: "Reminder", role: "system", student: key, scope: "student", tab: "progress", text: "Last week's progress report (" + label + ") isn't filled in yet" }));
+  });
+  return n;
 }
 function semOf_(date) { const y = Number(date.slice(0, 4)), m = Number(date.slice(5, 7)); return y + (m >= 7 ? "-2" : "-1"); }
 function cleanGoal_(d) {
@@ -1143,9 +1162,11 @@ function cleanVault_(d) {
   if (!out.name) fail_("invalid-argument", "Give the equipment a name, e.g. GPU server.");
   return out;
 }
-/** Friday from 5 PM (India time): one gentle reminder per week, by email and bell, to current students without this week's report. */
+/** Friday from 5 PM (India time): one gentle reminder per week, by email and bell, to current students without this week's report.
+    Monday from 9 AM: one more to anyone who still hasn't filled last week's report. */
 function remindReports_(today, sup) {
   const dow = new Date(today + "T00:00:00Z").getUTCDay();
+  if (dow === 1 && istHour_() >= 9) return remindLastWeek_(today);
   if (dow !== 5 || istHour_() < 17) return 0;
   const monday = addDaysStr_(today, -4), props = PropertiesService.getScriptProperties(), flag = "RPT_REMIND_" + monday;
   if (props.getProperty(flag)) return 0;

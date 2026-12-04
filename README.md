@@ -80,7 +80,9 @@ When adding or editing a paper there are two co-author fields:
 ## Weekly progress reports
 - **Students:** the **Progress** tab (marked "due" until it's filled) has a 3-line form for the current week: what they did, what's next, and anything blocking them. They can update it until the week ends, and see your replies under past reports.
 - **You:** **Weekly reports** in the left column shows every current student's report for one week on a single page. It lists who hasn't filled it, highlights blockers in red, and lets you reply under each report. Use ‹ Previous / Next › to move between weeks. Each student's Progress tab also shows their full history.
-- **Reminder:** on Friday from 5 PM (India time), current students without a report get one gentle email and bell reminder. It's sent once per week, never to alumni, and needs the email timer from `setupNotifications`.
+- **Reminders:** on Friday from 5 PM (India time), current students without a report get one gentle email and bell reminder. On **Monday at 9 AM**, anyone who still hasn't filled the previous week's report gets one more email and bell reminder. Each is sent once per week, never to alumni or to students who joined after that week, and needs the email timer from `setupNotifications`.
+- **Deleting:** you can delete any report with **Delete report** (click twice to confirm). Students can edit their reports but not delete them. If a deleted report was for this week or last week, the student can fill it in again.
+- **Late reports:** if last week's report is missing, the Progress tab shows "Fill last week's report", so a student can still fill it in during the following week. Older weeks can't be filled in afterwards.
 
 ## Lab activity
 - **Lab activity** in the left column shows a heat-map: one row per current student, one square per week (last 8 or 12 weeks, or 6 months). A square gets darker with more work recorded that week: the weekly report, tasks finished, task and paper updates, and semester goals achieved.

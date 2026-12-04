@@ -1,4 +1,4 @@
-import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261204-2355";
+import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261205-0025";
 
 const COURSES = ["PhD", "Masters", "B-Tech"];
 function courseOf(s) { return s.course || (COURSES.includes(s.stage) ? s.stage : "PhD"); }
@@ -981,16 +981,28 @@ function replyBox(sid, r) {
   return h("div", { class: "rp-reply" }, ta, h("div", null, h("button", { class: "btn small", type: "button", text: r.supComment ? "Update reply" : "Send reply", onclick: async () => {
     const v = ta.value.trim(); if (!v && !r.supComment) { say("Write a reply first."); return; }
     await write(db => db.doc("students/" + sid + "/reports/" + r.id).update({ supComment: v }), v ? "Reply sent" : "Reply removed");
-  } })));
+  } }), reportDelBtn(sid, r)));
+}
+/** Supervisor only: delete a weekly report (two clicks; students can't delete reports). */
+function reportDelBtn(sid, r) {
+  const del = h("button", { class: "btn danger small", type: "button", text: "Delete report" }); let armed = null;
+  del.onclick = async () => {
+    if (!armed) { del.textContent = "Confirm delete"; del.classList.add("armed"); armed = setTimeout(() => { armed = null; del.textContent = "Delete report"; del.classList.remove("armed"); }, 4000); return; }
+    clearTimeout(armed); armed = null; del.disabled = true;
+    const ok = await write(db => db.doc("students/" + sid + "/reports/" + r.id).delete(), "Report for the week of " + weekLabel(r.id) + " deleted");
+    if (!ok) { del.disabled = false; del.textContent = "Delete report"; del.classList.remove("armed"); return; }
+    del.blur(); renderDetail();
+  };
+  return del;
 }
 function reportPanel(s) {
   const own = !S.isOwner && S.canWrite;
   const form = own ? h("form", { class: "edit-box", id: "rp-form", onsubmit: async e => {
-      e.preventDefault(); const w = weekStart(todayStr());
+      e.preventDefault(); const w = rpTarget(s);
       const done = val("rp-done").trim(), next = val("rp-next").trim(), blockers = val("rp-blk").trim();
       if (!done && !next) { say("Write what you did this week and what's next."); return; }
       const had = !!reportFor(s.id, w);
-      if (await write(db => db.doc("students/" + s.id + "/reports/" + w).set({ studentId: s.id, done, next, blockers }), had ? "Report updated" : "Report submitted. Thank you!")) document.getElementById("rp-form").dataset.filled = "";
+      if (await write(db => db.doc("students/" + s.id + "/reports/" + w).set({ studentId: s.id, done, next, blockers }), had ? "Report updated" : "Report submitted. Thank you!")) { document.getElementById("rp-form").dataset.filled = ""; S.rpWeek = null; refreshProgress(s); }
     } },
     h("h4", { id: "rp-title" }),
     h("label", { class: "fieldlabel" }, "What did you do this week?", h("textarea", { id: "rp-done", rows: "3", maxlength: "2000", placeholder: "e.g. Finished the simulation for scenario B; read 3 papers on edge caching" })),
@@ -999,17 +1011,30 @@ function reportPanel(s) {
     h("div", null, h("button", { class: "btn", type: "submit", id: "rp-btn", text: "Submit report" }))) : null;
   return h("section", { class: "panel sec-progress" },
     h("div", { class: "panel-head" }, h("h3", { text: "Weekly progress report" }), h("span", { class: "muted", id: "rp-status" })),
-    h("p", { class: "note", text: own ? "Three quick lines each week. Your supervisor reads them together on one page and may reply. If it isn't filled by Friday evening, you'll get a gentle reminder." : S.isOwner ? "This student's weekly reports, newest first. Reply under any report; they'll see it here and in the bell." : "Your weekly reports and your supervisor's replies." }),
-    form, h("div", { id: "rp-list" }));
+    h("p", { class: "note", text: own ? "Three quick lines each week. Your supervisor reads them together on one page and may reply. If it isn't filled by Friday evening, you'll get a gentle reminder, and another on Monday morning if last week's is still missing. A missed report can still be filled in during the following week." : S.isOwner ? "This student's weekly reports, newest first. Reply under any report; they'll see it here and in the bell." : "Your weekly reports and your supervisor's replies." }),
+    own ? h("div", { id: "rp-late" }) : null, form, h("div", { id: "rp-list" }));
 }
+/** Last week's report is missing (and the student was in the lab then): they may still fill it in. */
+function lastWeekMissing(s) {
+  const lw = addDaysStr(weekStart(todayStr()), -7), j = joinedOn(s);
+  return !reportFor(s.id, lw) && !(j && j > addDaysStr(lw, 6)) ? lw : null;
+}
+function rpTarget(s) { const w = weekStart(todayStr()), lw = addDaysStr(w, -7); return S.rpWeek === lw ? lw : w; }
 function refreshProgress(s) {
   const list = document.getElementById("rp-list"); if (!list) return;
-  const w = weekStart(todayStr()), cur = reportFor(s.id, w);
-  const tn = document.getElementById("tabn-progress"); if (tn) tn.textContent = !S.isOwner && S.canWrite && !cur ? "due" : "";
-  document.getElementById("rp-status").textContent = cur ? "This week: filled ✓" : "This week: not filled yet";
+  const thisW = weekStart(todayStr()), own = !S.isOwner && S.canWrite, late = own ? lastWeekMissing(s) : null;
+  if (S.rpWeek && S.rpWeek !== late && !reportFor(s.id, S.rpWeek)) S.rpWeek = null;
+  const w = own ? rpTarget(s) : thisW, cur = reportFor(s.id, w), curThis = reportFor(s.id, thisW);
+  const tn = document.getElementById("tabn-progress"); if (tn) tn.textContent = own && (!curThis || late) ? "due" : "";
+  document.getElementById("rp-status").textContent = (curThis ? "This week: filled ✓" : "This week: not filled yet") + (late ? " · last week: missing" : "");
+  const lb = document.getElementById("rp-late");
+  if (lb) lb.replaceChildren(w !== thisW
+    ? h("div", { class: "rw-summary ac-warn" }, h("span", { text: "You're filling in last week's report (" + weekLabel(w) + "). " }), h("button", { class: "linkish", type: "button", text: "Back to this week", onclick: () => { S.rpWeek = null; refreshProgress(s); } }))
+    : late ? h("div", { class: "rw-summary ac-warn" }, h("span", { text: "Last week's report (" + weekLabel(late) + ") isn't filled in yet. " }), h("button", { class: "linkish", type: "button", text: "Fill last week's report", onclick: () => { S.rpWeek = late; refreshProgress(s); document.getElementById("rp-done").focus(); } }))
+    : "");
   const form = document.getElementById("rp-form");
   if (form && !form.contains(document.activeElement) && form.dataset.filled !== w + (cur ? cur.updatedAt || 1 : 0)) {
-    document.getElementById("rp-title").textContent = "This week (" + weekLabel(w) + ")";
+    document.getElementById("rp-title").textContent = (w === thisW ? "This week (" : "Last week (") + weekLabel(w) + ")";
     document.getElementById("rp-done").value = cur ? cur.done || "" : ""; document.getElementById("rp-next").value = cur ? cur.next || "" : ""; document.getElementById("rp-blk").value = cur ? cur.blockers || "" : "";
     document.getElementById("rp-btn").textContent = cur ? "Update report" : "Submit report";
     form.dataset.filled = w + (cur ? cur.updatedAt || 1 : 0);
@@ -1034,7 +1059,7 @@ function reportsPage() {
         h("button", { class: "btn ghost small", type: "button", text: "‹ Previous", onclick: () => { S.repWeek = addDaysStr(S.repWeek || weekStart(todayStr()), -7); refreshReportsPage(true); } }),
         h("span", { id: "rw-label", class: "week-label" }),
         h("button", { class: "btn ghost small", type: "button", id: "rw-next", text: "Next ›", onclick: () => { S.repWeek = addDaysStr(S.repWeek || weekStart(todayStr()), 7); refreshReportsPage(true); } }))),
-    h("p", { class: "note", text: "Students fill three lines each week: done, next, blockers. Anyone who hasn't filled it by Friday evening gets a gentle reminder by email and bell. Reply under any report." }),
+    h("p", { class: "note", text: "Students fill three lines each week: done, next, blockers. Anyone who hasn't filled it by Friday evening gets a gentle reminder by email and bell, and again on Monday at 9 AM if it's still missing (students can still fill in a missed report during the following week). Reply under any report." }),
     h("div", { id: "rw-missing" }), h("div", { id: "rw-list" }));
 }
 function refreshReportsPage(force) {
@@ -1043,7 +1068,7 @@ function refreshReportsPage(force) {
   const w = S.repWeek || weekStart(todayStr()), thisWeek = weekStart(todayStr());
   document.getElementById("rw-label").textContent = (w === thisWeek ? "This week · " : "") + weekLabel(w);
   document.getElementById("rw-next").disabled = w >= thisWeek;
-  const act = activeStudents().sort((a, b) => a.name.localeCompare(b.name)), got = act.filter(x => reportFor(x.id, w)), miss = act.filter(x => !reportFor(x.id, w));
+  const act = activeStudents().filter(x => !(joinedOn(x) && joinedOn(x) > addDaysStr(w, 6))).sort((a, b) => a.name.localeCompare(b.name)), got = act.filter(x => reportFor(x.id, w)), miss = act.filter(x => !reportFor(x.id, w));
   document.getElementById("rw-missing").replaceChildren(h("div", { class: "rw-summary" },
     h("b", { text: got.length + " of " + act.length + " filled" }),
     miss.length ? h("span", null, " · Not yet: ", ...miss.map((x, i) => [i ? ", " : "", h("button", { class: "linkish", type: "button", text: x.name, onclick: () => { S.tab = "progress"; select(x.id); } })]).flat()) : h("span", { text: " · everyone has filled it 🎉" })));
