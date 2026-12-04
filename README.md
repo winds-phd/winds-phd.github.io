@@ -77,6 +77,25 @@ When adding or editing a paper there are two co-author fields:
 - Optional **Full author list in order** if the exact order matters; otherwise the names above are used.
 - Only the student who added the paper and the supervisor can change it; co-authors see it read-only. On the overview, each paper is listed once, with "with <co-authors>" under the student's name.
 
+## Weekly progress reports
+- **Students:** the **Progress** tab (marked "due" until it's filled) has a 3-line form for the current week: what they did, what's next, and anything blocking them. They can update it until the week ends, and see your replies under past reports.
+- **You:** **Weekly reports** in the left column shows every current student's report for one week on a single page. It lists who hasn't filled it, highlights blockers in red, and lets you reply under each report. Use ‹ Previous / Next › to move between weeks. Each student's Progress tab also shows their full history.
+- **Reminder:** on Friday from 5 PM (India time), current students without a report get one gentle email and bell reminder. It's sent once per week, never to alumni, and needs the email timer from `setupNotifications`.
+
+## Semester goals
+- On the **Progress** tab: 3–5 goals per semester (Monsoon = Jul–Dec, Winter = Jan–Jun). The student or you can add goals (at most 5) and tick them off; each shows who added it and when it was done.
+- **Semester review:** at the end, the student writes a reflection and you write remarks. Each sees the other's, the box shows "3 of 4 achieved", and earlier semesters stay available in the Semester menu.
+
+## Alumni
+- On a student's page, **Mark as alumni** (with confirm) keeps all their tasks, papers, reviews and history, but makes the account **read-only**. They can still sign in and look, but can't change anything.
+- Alumni are left out of the student counts, course filter, overdue and leave numbers, the "Needs attention" box, weekly report reminders, group and reviewer pickers, and the lab equipment list. They appear in their own **Alumni** group in the student drop-down. Their papers still count as lab papers.
+- **Make active again** undoes it. **Remove student** still deletes everything, so for graduates prefer Alumni.
+
+## Lab equipment
+- **Lab equipment** in the left column (for you) and the **Lab** tab (for students, together with Upcoming conferences) list each item's name, location, login, password, link or IP, and notes.
+- Only you can add, edit or delete entries. Current students can view them; passwords stay hidden until **Show**, and each value has a **Copy** button. Alumni can't see the list.
+- **Caution:** entries are stored in plain text in your data Sheet, so anyone who can open that Sheet can read them. Use this for shared lab equipment only, not personal or financial passwords. Change a password on the equipment itself if it may have leaked, then update it here.
+
 ## Internal paper review
 - **Assigning (supervisor):** open any paper (a student's, or your own under Supervisor → My papers) → **Internal review → + Assign a reviewer**. Choose a student, optionally a due date and a note on what to focus on. Assign as many reviewers as you like; each gets a separate review. The reviewer gets an email and a bell alert.
 - **Reviewing (student):** the **Reviews** tab shows "Papers you're reviewing", with the Overleaf link, target venue and your note. The reviewer writes one or more comments, then **Submit review** with a verdict: Ready to submit, Minor changes or Major changes. At least one comment is required. The author and you get an email.
