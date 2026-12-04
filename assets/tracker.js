@@ -1,10 +1,13 @@
-import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261125-1715";
+import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261204-2330";
 
 const COURSES = ["PhD", "Masters", "B-Tech"];
 function courseOf(s) { return s.course || (COURSES.includes(s.stage) ? s.stage : "PhD"); }
 /** Supervisor's course switch on the dashboard: "all" or one of COURSES. */
-function inScope(sid) { if (!S.course || S.course === "all") return true; const s = S.students.find(x => x.id === sid); return !!s && courseOf(s) === S.course; }
-function scopedStudents() { return S.students.filter(s => inScope(s.id)); }
+/* Alumni keep their records, but drop out of counts, lists and reminders (their papers still count as lab papers). */
+function isAlum(s) { return !!s && s.status === "alumni"; }
+function activeStudents() { return S.students.filter(s => !isAlum(s)); }
+function inScope(sid, withAlumni) { const s = S.students.find(x => x.id === sid); if (s && isAlum(s) && !withAlumni) return false; if (!S.course || S.course === "all") return true; return !!s && courseOf(s) === S.course; }
+function scopedStudents() { return activeStudents().filter(s => inScope(s.id)); }
 function byCourse(list) { return COURSES.map(c => [c, list.filter(s => courseOf(s) === c).sort((a, b) => a.name.localeCompare(b.name))]).filter(([, l]) => l.length); }
 const STATUSES = ["Not started", "In progress", "Under review", "Blocked", "Done"];
 const STATUS_CLASS = { "Not started": "plain", "In progress": "", "Under review": "warn", "Blocked": "bad", "Done": "good" };
@@ -32,7 +35,7 @@ const PTYPES = ["Journal article", "Conference paper", "Review article", "Book c
 const INDEXING = ["SCI / SCIE", "Scopus", "ESCI", "UGC-CARE", "Web of Science", "Not indexed", "Not yet known"];
 const QUARTILES = ["—", "Q1", "Q2", "Q3", "Q4"];
 const NCOLL = 4;
-const S = { course: "all", mine: [], schedule: [], isOwner: false, myRole: "student", confs: [], refs: [], papers: [], leaves: [], messages: [], msgstate: [], supPapers: [], supRefs: [], reviews: [], supTab: "tasks", groups: [], gmsgs: [], gseen: [], thread: "dm", sharedPapers: [], leaveYear: new Date().getFullYear(), tab: "tasks", openPapers: new Set(), openReviews: new Set(), dirtyPapers: new Set(), sample: null, students: [], meetings: [], tasks: [], sel: null, loaded: 0, db: null, user: null, canWrite: true, uid: null, timer: null, openTasks: new Set(), filter: "all" };
+const S = { course: "all", mine: [], schedule: [], isOwner: false, myRole: "student", confs: [], refs: [], papers: [], leaves: [], messages: [], msgstate: [], supPapers: [], supRefs: [], reviews: [], reports: [], goals: [], goalreview: [], vault: [], repWeek: null, goalSem: null, supTab: "tasks", groups: [], gmsgs: [], gseen: [], thread: "dm", sharedPapers: [], leaveYear: new Date().getFullYear(), tab: "tasks", openPapers: new Set(), openReviews: new Set(), dirtyPapers: new Set(), sample: null, students: [], meetings: [], tasks: [], sel: null, loaded: 0, db: null, user: null, canWrite: true, uid: null, timer: null, openTasks: new Set(), filter: "all" };
 
 /** Wraps a form's submit handler: while it is saving, further clicks/Enter are ignored and the buttons are locked. */
 function guardSubmit(handler) {
@@ -133,7 +136,8 @@ function isStale(s) {
 function renderCourseBar() {
   const bar = document.getElementById("courseBar"); if (!bar) return;
   if (!S.isOwner || !S.students.length) { bar.replaceChildren(); return; }
-  const opts = [["all", "All students", S.students.length], ...COURSES.map(c => [c, c, S.students.filter(s => courseOf(s) === c).length])];
+  const act = activeStudents();
+  const opts = [["all", "All students", act.length], ...COURSES.map(c => [c, c, act.filter(s => courseOf(s) === c).length])];
   if (S.course !== "all" && !opts.some(([k, , n]) => k === S.course && n)) S.course = "all";
   bar.replaceChildren(h("span", { class: "label", text: "Showing" }),
     h("div", { class: "seg-chips", role: "group", "aria-label": "Show students by course" }, opts.filter(([k, , n]) => k === "all" || n).map(([k, label, n]) =>
@@ -158,9 +162,15 @@ function renderRoster() {
     h("button", { class: "r-item r-mine", type: "button", "aria-current": S.sel === "__mine" ? "true" : "false", onclick: () => select("__mine") },
       h("span", { class: "nm", text: "Supervisor" }),
       h("span", { class: "meta" }, ...mineMeta())),
+    h("button", { class: "r-item r-reports", type: "button", "aria-current": S.sel === "__reports" ? "true" : "false", onclick: () => select("__reports") },
+      h("span", { class: "nm", text: "Weekly reports" }),
+      h("span", { class: "meta", text: (() => { const w = weekStart(todayStr()), act = activeStudents(), got = act.filter(x => reportFor(x.id, w)).length; return act.length ? got + " of " + act.length + " filled this week" : "Students' weekly progress"; })() })),
     h("button", { class: "r-item r-conf", type: "button", "aria-current": S.sel === "__confs" ? "true" : "false", onclick: () => select("__confs") },
       h("span", { class: "nm", text: "Upcoming conferences" }),
       h("span", { class: "meta", text: (() => { const n = (S.confs || []).filter(c => !c.deadline || diff(todayStr(), c.deadline) >= 0).length; return n ? plural(n, "upcoming deadline") : "Add and view conference deadlines"; })() })),
+    h("button", { class: "r-item r-vault", type: "button", "aria-current": S.sel === "__vault" ? "true" : "false", onclick: () => select("__vault") },
+      h("span", { class: "nm", text: "Lab equipment" }),
+      h("span", { class: "meta", text: (S.vault || []).length ? plural(S.vault.length, "item") + " · logins for current students" : "Equipment and shared logins" })),
     h("button", { class: "r-item r-msg", type: "button", "aria-current": S.sel === "__msgs" || String(S.sel).startsWith("__g:") ? "true" : "false", onclick: () => select("__msgs") },
       h("span", { class: "nm" }, "Messages", allUnread() ? h("span", { class: "chip msg", style: "margin-left:8px", text: String(allUnread()) }) : null),
       h("span", { class: "meta", text: (() => { const n = S.students.filter(x => unreadOf(x.id).length).length + groupsMine().filter(g => gUnread(g.id)).length; return n ? "Unread in " + plural(n, "conversation") : groupsMine().length ? plural(groupsMine().length, "group") + " · private conversations" : "Groups and private conversations"; })() })),
@@ -173,13 +183,15 @@ function renderRoster() {
   const isStudent = S.students.some(x => x.id === S.sel);
   const pick = h("select", { id: "studentPick", class: "student-pick" + (isStudent ? " active" : ""), "aria-label": "Open a student's page",
       onchange: e => { if (e.target.value) select(e.target.value); } },
-    h("option", { value: "", text: S.students.length ? "Choose a student… (" + S.students.length + ")" : "No students yet" }),
-    ...byCourse(S.students).map(([course, list]) => h("optgroup", { label: course + " (" + list.length + ")" },
-      list.map(x => h("option", { value: x.id, text: [x.name + (x.admissionNo ? " · " + x.admissionNo : ""), ...flags(x)].join(" · ") })))));
+    h("option", { value: "", text: activeStudents().length ? "Choose a student… (" + activeStudents().length + ")" : S.students.length ? "Choose a student…" : "No students yet" }),
+    ...byCourse(activeStudents()).map(([course, list]) => h("optgroup", { label: course + " (" + list.length + ")" },
+      list.map(x => h("option", { value: x.id, text: [x.name + (x.admissionNo ? " · " + x.admissionNo : ""), ...flags(x)].join(" · ") })))),
+    ...(S.students.some(isAlum) ? [h("optgroup", { label: "Alumni (" + S.students.filter(isAlum).length + ")" },
+      S.students.filter(isAlum).sort((a, b) => a.name.localeCompare(b.name)).map(x => h("option", { value: x.id, text: x.name + (x.admissionNo ? " · " + x.admissionNo : "") + " · alumni" })))] : []));
   pick.value = isStudent ? S.sel : "";
   items.push(h("label", { class: "roster-pick" }, h("span", { class: "label", text: "Students" }), pick));
   // A short "needs attention" strip, so overdue tasks, leave requests and unread messages stay visible
-  const attn = S.students.filter(x => flags(x).length).sort((a, b) => a.name.localeCompare(b.name));
+  const attn = activeStudents().filter(x => flags(x).length).sort((a, b) => a.name.localeCompare(b.name));
   if (attn.length) items.push(h("div", { class: "attn" }, h("span", { class: "label", text: "Needs attention" }),
     ...attn.map(x => h("button", { type: "button", class: "attn-item" + (S.sel === x.id ? " on" : ""), onclick: () => select(x.id) },
       h("span", { class: "nm", text: x.name }), h("span", { class: "meta", text: flags(x).join(" · ") })))));
@@ -522,7 +534,7 @@ function chatPanel(withBar) {
     oninput: e => { e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 200) + "px"; if (chatT) drafts[chatT.id] = e.target.value; } });
   const picker = h("input", { type: "file", accept: ATTACH_TYPES.join(","), multiple: true, hidden: true, onchange: e => { addFiles([...e.target.files]); e.target.value = ""; } });
   const sendBtn = h("button", { class: "btn", type: "submit", text: "Send" });
-  const form = h("form", { class: "msg-compose", onsubmit: async e => {
+  const form = h("form", { class: "msg-compose", hidden: !S.canWrite, onsubmit: async e => {
       e.preventDefault(); const t = text.value.trim(), T = chatT; if (!T || sendingMsg) return;
       if (!t && !pendingFiles.length) { say("Type a message or attach a file first."); text.focus(); return; }
       sendingMsg = true; sendBtn.disabled = true; drawPending();
@@ -683,8 +695,8 @@ function refreshGroupPicker(g) {
   const el = document.getElementById(g ? "grp-e-picker" : "grp-picker"); if (!el) return;
   const chosen = new Set(el.dataset.filled ? [...el.querySelectorAll("input:checked")].map(c => c.value) : (g ? g.members || [] : []));
   el.dataset.filled = "1";
-  const groups = byCourse(S.students);
-  el.replaceChildren(...(S.students.length ? groups.map(([course, list]) => h("fieldset", { class: "grp-course" },
+  const groups = byCourse(activeStudents());
+  el.replaceChildren(...(activeStudents().length ? groups.map(([course, list]) => h("fieldset", { class: "grp-course" },
     h("legend", null, h("span", { text: course }), h("button", { type: "button", class: "textlink", text: "Select all " + course, onclick: e => {
       const boxes = [...e.target.closest("fieldset").querySelectorAll("input")], all = boxes.every(b => b.checked);
       boxes.forEach(b => b.checked = !all); e.target.textContent = (all ? "Select all " : "Clear all ") + course; } })),
@@ -851,7 +863,7 @@ function paperReviewBox(p) {
   if (S.isOwner) {
     const taken = new Set([...list.map(r => r.reviewer), ...(p.coauthors || [])]), sel = h("select", { "aria-label": "Reviewer" },
       h("option", { value: "", text: "Choose a reviewer…" }),
-      ...byCourse(S.students.filter(x => x.id !== owner && !taken.has(x.id))).map(([c, l]) => h("optgroup", { label: c }, l.map(x => h("option", { value: x.id, text: x.name })))));
+      ...byCourse(activeStudents().filter(x => x.id !== owner && !taken.has(x.id))).map(([c, l]) => h("optgroup", { label: c }, l.map(x => h("option", { value: x.id, text: x.name })))));
     const due = h("input", { type: "date", "aria-label": "Review due date", min: todayStr() }), note = h("input", { maxlength: "1000", placeholder: "What to focus on (optional), e.g. related work and figures" });
     form = h("details", { class: "sub review-assign" }, h("summary", { text: list.length ? "+ Assign another reviewer" : "+ Assign a reviewer" }),
       h("form", { class: "edit-box", style: "margin-top:8px", onsubmit: async e => {
@@ -920,7 +932,7 @@ function reviewCard(r) {
       p && p.venue ? h("p", { class: "note", text: "Target: " + p.venue + (p.deadline ? " · deadline " + fmtD(p.deadline) : "") }) : null,
       r.note ? h("div", { class: "fb fb-inline" }, h("span", { class: "fb-tag", text: "Supervisor's note" }), h("span", { text: r.note })) : null,
       thread,
-      h("div", { class: "rv-compose" }, box, h("div", null, send)),
+      S.canWrite ? h("div", { class: "rv-compose" }, box, h("div", null, send)) : null,
       actions.childNodes.length ? actions : null));
 }
 function refreshReviews() {
@@ -937,6 +949,214 @@ function refreshReviews() {
     ...sec("Reviews of your papers", all.filter(r => r.reviewer !== myKey() && reviewAuthors(r).includes(myKey())), "No reviews of your papers yet. Reviews of papers you co-author show here too."));
 }
 
+
+/* ---------- alumni ---------- */
+function alumniBtn(s) {
+  const b = h("button", { class: "btn ghost small", type: "button", text: isAlum(s) ? "Make active again" : "Mark as alumni" }); let armed = null;
+  b.onclick = async () => {
+    if (!isAlum(s) && !armed) { b.textContent = "Confirm: mark as alumni (read-only)"; b.classList.add("armed"); armed = setTimeout(() => { armed = null; b.textContent = "Mark as alumni"; b.classList.remove("armed"); }, 5000); return; }
+    clearTimeout(armed);
+    const ok = await write(db => db.doc("students/" + s.id).update(isAlum(s) ? { status: "active", alumniSince: "" } : { status: "alumni", alumniSince: todayStr() }),
+      isAlum(s) ? s.name + " is an active student again" : s.name + " is now alumni. Records are kept read-only.");
+    if (ok) { builtFor = null; renderAll(); }
+  };
+  return b;
+}
+
+/* ---------- weekly progress report ---------- */
+function weekStart(ds) { const [y, m, d] = ds.split("-").map(Number), dt = new Date(Date.UTC(y, m - 1, d)); return addDaysStr(ds, -((dt.getUTCDay() + 6) % 7)); }
+function weekLabel(mon) { const sun = addDaysStr(mon, 6); return fmtD(mon).replace(/ \d{4}$/, "") + " – " + fmtD(sun); }
+function reportFor(sid, w) { return (S.reports || []).find(r => r.studentId === sid && r.id === w) || null; }
+function reportBody(r) {
+  return h("div", { class: "rp-body" },
+    r.done ? h("div", { class: "rp-row" }, h("span", { class: "rp-k", text: "Done" }), h("span", { class: "rp-v", text: r.done })) : null,
+    r.next ? h("div", { class: "rp-row" }, h("span", { class: "rp-k", text: "Next" }), h("span", { class: "rp-v", text: r.next })) : null,
+    r.blockers ? h("div", { class: "rp-row blk" }, h("span", { class: "rp-k", text: "Blockers" }), h("span", { class: "rp-v", text: r.blockers })) : null);
+}
+function replyBox(sid, r) {
+  const ta = h("textarea", { rows: "2", maxlength: "2000", placeholder: "Reply to this report (optional)…", "data-reply": sid + "/" + r.id }); ta.value = r.supComment || "";
+  return h("div", { class: "rp-reply" }, ta, h("div", null, h("button", { class: "btn small", type: "button", text: r.supComment ? "Update reply" : "Send reply", onclick: async () => {
+    const v = ta.value.trim(); if (!v && !r.supComment) { say("Write a reply first."); return; }
+    await write(db => db.doc("students/" + sid + "/reports/" + r.id).update({ supComment: v }), v ? "Reply sent" : "Reply removed");
+  } })));
+}
+function reportPanel(s) {
+  const own = !S.isOwner && S.canWrite;
+  const form = own ? h("form", { class: "edit-box", id: "rp-form", onsubmit: async e => {
+      e.preventDefault(); const w = weekStart(todayStr());
+      const done = val("rp-done").trim(), next = val("rp-next").trim(), blockers = val("rp-blk").trim();
+      if (!done && !next) { say("Write what you did this week and what's next."); return; }
+      const had = !!reportFor(s.id, w);
+      if (await write(db => db.doc("students/" + s.id + "/reports/" + w).set({ studentId: s.id, done, next, blockers }), had ? "Report updated" : "Report submitted. Thank you!")) document.getElementById("rp-form").dataset.filled = "";
+    } },
+    h("h4", { id: "rp-title" }),
+    h("label", { class: "fieldlabel" }, "What did you do this week?", h("textarea", { id: "rp-done", rows: "3", maxlength: "2000", placeholder: "e.g. Finished the simulation for scenario B; read 3 papers on edge caching" })),
+    h("label", { class: "fieldlabel" }, "What's next?", h("textarea", { id: "rp-next", rows: "2", maxlength: "2000", placeholder: "e.g. Compare with LRU baseline; draft Section 4" })),
+    h("label", { class: "fieldlabel" }, "Anything blocking you? (optional)", h("textarea", { id: "rp-blk", rows: "2", maxlength: "2000", placeholder: "e.g. Need GPU access; stuck on the convergence proof" })),
+    h("div", null, h("button", { class: "btn", type: "submit", id: "rp-btn", text: "Submit report" }))) : null;
+  return h("section", { class: "panel sec-progress" },
+    h("div", { class: "panel-head" }, h("h3", { text: "Weekly progress report" }), h("span", { class: "muted", id: "rp-status" })),
+    h("p", { class: "note", text: own ? "Three quick lines each week. Your supervisor reads them together on one page and may reply. If it isn't filled by Friday evening, you'll get a gentle reminder." : S.isOwner ? "This student's weekly reports, newest first. Reply under any report; they'll see it here and in the bell." : "Your weekly reports and your supervisor's replies." }),
+    form, h("div", { id: "rp-list" }));
+}
+function refreshProgress(s) {
+  const list = document.getElementById("rp-list"); if (!list) return;
+  const w = weekStart(todayStr()), cur = reportFor(s.id, w);
+  const tn = document.getElementById("tabn-progress"); if (tn) tn.textContent = !S.isOwner && S.canWrite && !cur ? "due" : "";
+  document.getElementById("rp-status").textContent = cur ? "This week: filled ✓" : "This week: not filled yet";
+  const form = document.getElementById("rp-form");
+  if (form && !form.contains(document.activeElement) && form.dataset.filled !== w + (cur ? cur.updatedAt || 1 : 0)) {
+    document.getElementById("rp-title").textContent = "This week (" + weekLabel(w) + ")";
+    document.getElementById("rp-done").value = cur ? cur.done || "" : ""; document.getElementById("rp-next").value = cur ? cur.next || "" : ""; document.getElementById("rp-blk").value = cur ? cur.blockers || "" : "";
+    document.getElementById("rp-btn").textContent = cur ? "Update report" : "Submit report";
+    form.dataset.filled = w + (cur ? cur.updatedAt || 1 : 0);
+  }
+  const typing = document.activeElement && list.contains(document.activeElement);
+  if (!typing) {
+    const past = (S.reports || []).filter(r => r.studentId === s.id && (S.isOwner || r.id !== w || r.supComment)).sort((a, b) => b.id.localeCompare(a.id));
+    list.replaceChildren(...(past.length ? past.slice(0, 12).map(r => h("div", { class: "rp-card" },
+        h("div", { class: "rp-head" }, h("b", { text: "Week of " + weekLabel(r.id) }), h("span", { class: "muted", text: "submitted " + fmtD(localDate(r.submittedAt || Date.now())) })),
+        reportBody(r),
+        r.supComment && !S.isOwner ? h("div", { class: "fb fb-inline" }, h("span", { class: "fb-tag", text: "Supervisor" }), h("span", { text: r.supComment })) : null,
+        S.isOwner ? replyBox(s.id, r) : null))
+      : [h("p", { class: "note", text: S.isOwner ? "No reports from " + s.name + " yet." : "Earlier reports will appear here." })]));
+  }
+  refreshGoals(s);
+}
+/* Supervisor: one page with every current student's report for a week */
+function reportsPage() {
+  return h("section", { class: "panel sec-progress" },
+    h("div", { class: "panel-head" }, h("h3", { text: "Weekly reports" }),
+      h("div", { class: "row-btns week-nav" },
+        h("button", { class: "btn ghost small", type: "button", text: "‹ Previous", onclick: () => { S.repWeek = addDaysStr(S.repWeek || weekStart(todayStr()), -7); refreshReportsPage(true); } }),
+        h("span", { id: "rw-label", class: "week-label" }),
+        h("button", { class: "btn ghost small", type: "button", id: "rw-next", text: "Next ›", onclick: () => { S.repWeek = addDaysStr(S.repWeek || weekStart(todayStr()), 7); refreshReportsPage(true); } }))),
+    h("p", { class: "note", text: "Students fill three lines each week: done, next, blockers. Anyone who hasn't filled it by Friday evening gets a gentle reminder by email and bell. Reply under any report." }),
+    h("div", { id: "rw-missing" }), h("div", { id: "rw-list" }));
+}
+function refreshReportsPage(force) {
+  const list = document.getElementById("rw-list"); if (!list) return;
+  if (!force && document.activeElement && list.contains(document.activeElement)) return;
+  const w = S.repWeek || weekStart(todayStr()), thisWeek = weekStart(todayStr());
+  document.getElementById("rw-label").textContent = (w === thisWeek ? "This week · " : "") + weekLabel(w);
+  document.getElementById("rw-next").disabled = w >= thisWeek;
+  const act = activeStudents().sort((a, b) => a.name.localeCompare(b.name)), got = act.filter(x => reportFor(x.id, w)), miss = act.filter(x => !reportFor(x.id, w));
+  document.getElementById("rw-missing").replaceChildren(h("div", { class: "rw-summary" },
+    h("b", { text: got.length + " of " + act.length + " filled" }),
+    miss.length ? h("span", null, " · Not yet: ", ...miss.map((x, i) => [i ? ", " : "", h("button", { class: "linkish", type: "button", text: x.name, onclick: () => { S.tab = "progress"; select(x.id); } })]).flat()) : h("span", { text: " · everyone has filled it 🎉" })));
+  list.replaceChildren(...(got.length ? got.map(x => { const r = reportFor(x.id, w); return h("div", { class: "rp-card" + (r.blockers ? " has-blk" : "") },
+      h("div", { class: "rp-head" }, h("button", { class: "linkish", type: "button", text: x.name, onclick: () => { S.tab = "progress"; select(x.id); } }), h("span", { class: "muted", text: courseOf(x) + " · " + fmtD(localDate(r.submittedAt || Date.now())) })),
+      reportBody(r), replyBox(x.id, r)); })
+    : [h("p", { class: "note", text: "No reports for this week yet." })]));
+}
+
+/* ---------- semester goals ---------- */
+function semOf(ds) { const y = Number(ds.slice(0, 4)), m = Number(ds.slice(5, 7)); return y + (m >= 7 ? "-2" : "-1"); }
+function semLabel(id) { const [y, h2] = id.split("-"); return h2 === "2" ? "Monsoon " + y + " (Jul–Dec)" : "Winter " + y + " (Jan–Jun)"; }
+function goalsOf(sid, sem) { return (S.goals || []).filter(g => g.studentId === sid && g.sem === sem).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)); }
+function goalsPanel(s) {
+  const sel = h("select", { id: "gl-sem", "aria-label": "Semester", onchange: e => { S.goalSem = e.target.value; refreshGoals(s, true); } });
+  const input = h("input", { id: "gl-new", maxlength: "300", placeholder: "e.g. Submit the INFOCOM paper · Finish the comprehensive exam · Complete 2 courses" });
+  const form = h("form", { class: "gl-add", id: "gl-form", hidden: !S.canWrite, onsubmit: async e => {
+      e.preventDefault(); const t = input.value.trim(), sem = S.goalSem || semOf(todayStr());
+      if (!t) { say("Write the goal first."); return; }
+      if (goalsOf(s.id, sem).length >= 5) { say("A semester can have at most 5 goals."); return; }
+      if (await write(db => db.collection(C("goals", s.id)).add({ studentId: s.id, sem, text: t, done: false, createdAt: Date.now(), createdBy: S.uid, byRole: S.myRole, byName: S.myName }), "Goal added")) input.value = "";
+    } }, input, h("button", { class: "btn small", type: "submit", text: "Add goal" }));
+  return h("section", { class: "panel sec-progress" },
+    h("div", { class: "panel-head" }, h("h3", { text: "Semester goals" }), h("label", { class: "inline-label" }, "Semester ", sel)),
+    h("p", { class: "note", text: "3 to 5 clear goals for the semester, agreed between student and supervisor. Tick them off as they're done, and write a short review at the end." }),
+    h("ul", { class: "goals", id: "gl-list" }), form, h("div", { id: "gl-review" }));
+}
+function refreshGoals(s, force) {
+  const list = document.getElementById("gl-list"); if (!list) return;
+  const now = semOf(todayStr()), sems = [...new Set([now, ...(S.goals || []).filter(g => g.studentId === s.id).map(g => g.sem)])].sort().reverse();
+  if (!S.goalSem || !sems.includes(S.goalSem)) S.goalSem = now;
+  const sel = document.getElementById("gl-sem");
+  if (sel.dataset.sig !== sems.join()) { sel.replaceChildren(...sems.map(x => h("option", { value: x, text: semLabel(x) + (x === now ? " · current" : "") }))); sel.dataset.sig = sems.join(); }
+  sel.value = S.goalSem;
+  const gs = goalsOf(s.id, S.goalSem), done = gs.filter(g => g.done).length;
+  const ae = document.activeElement, typing = ae && (ae.tagName === "TEXTAREA" || (ae.tagName === "INPUT" && ae.type !== "checkbox"));
+  const busy = typing && (list.contains(ae) || document.getElementById("gl-review").contains(ae));   // only typing pauses the refresh
+  document.getElementById("gl-form").hidden = !S.canWrite || gs.length >= 5;
+  if (busy && !force) return;
+  list.replaceChildren(...(gs.length ? gs.map(g => {
+    let armed = null; const del = h("button", { class: "x", type: "button", text: "Remove", hidden: !(S.canWrite && (S.isOwner || g.createdBy === S.uid)) });
+    del.onclick = () => { if (!armed) { del.textContent = "Confirm"; armed = setTimeout(() => { armed = null; del.textContent = "Remove"; }, 4000); return; } clearTimeout(armed); write(db => db.doc(P("goals", g)).delete(), "Goal removed"); };
+    return h("li", { class: "goal" + (g.done ? " done" : "") },
+      h("label", { class: "goal-check" }, h("input", { type: "checkbox", checked: !!g.done, disabled: !S.canWrite, onchange: e => write(db => db.doc(P("goals", g)).update({ done: e.target.checked, doneOn: e.target.checked ? todayStr() : "" }), e.target.checked ? "Goal achieved ✓" : "Goal reopened") }),
+        h("span", { text: g.text })),
+      h("span", { class: "muted", text: (g.done && g.doneOn ? "done " + fmtD(g.doneOn) + " · " : "") + "added by " + (g.byRole === "supervisor" ? "supervisor" : g.createdBy === S.uid ? "you" : g.byName || "student") }), del);
+  }) : [h("li", { class: "note", text: S.goalSem === now ? "No goals for this semester yet. Add 3 to 5 below." : "No goals were set for this semester." })]));
+  // end-of-semester review
+  const rv = (S.goalreview || []).find(x => x.studentId === s.id && x.id === S.goalSem) || {};
+  const mineField = S.isOwner ? "supNote" : "studentNote";
+  const ta = h("textarea", { rows: "3", maxlength: "3000", placeholder: S.isOwner ? "Your remarks on this semester…" : "Your reflection: what went well, what didn't, what to change next semester…" }); ta.value = rv[mineField] || "";
+  const box = document.getElementById("gl-review");
+  box.replaceChildren(h("div", { class: "gl-review" },
+    h("div", { class: "task-group" }, h("span", { text: "Semester review" }), h("span", { class: "mono", text: gs.length ? done + " of " + gs.length + " achieved" : "" })),
+    !S.isOwner && rv.supNote ? h("div", { class: "fb fb-inline" }, h("span", { class: "fb-tag", text: "Supervisor's remarks" }), h("span", { text: rv.supNote })) : null,
+    S.isOwner && rv.studentNote ? h("div", { class: "fb fb-inline student" }, h("span", { class: "fb-tag", text: s.name + "'s reflection" }), h("span", { text: rv.studentNote })) : null,
+    S.canWrite ? h("div", { class: "rv-compose" }, ta, h("div", null, h("button", { class: "btn small", type: "button", text: rv[mineField] ? "Update" : "Save", onclick: () => {
+      const v = ta.value.trim(); if (!v) { say("Write something first."); return; }
+      write(db => db.doc("students/" + s.id + "/goalreview/" + S.goalSem).set({ studentId: s.id, [mineField]: v, sem: S.goalSem }), "Semester review saved");
+    } }))) : null,
+    h("p", { class: "note", text: S.isOwner ? "Write remarks at the end of the semester; the student writes their own reflection. Each of you sees the other's." : "Near the end of the semester, write a short reflection. Your supervisor adds remarks." })));
+}
+
+/* ---------- lab equipment and shared logins ---------- */
+function vaultPanel() {
+  const f = (id, label, attrs = {}) => h("label", { class: "fieldlabel" }, label, h("input", { id, ...attrs }));
+  const form = S.isOwner ? h("details", { class: "sub" }, h("summary", { text: "+ Add equipment" }),
+    h("form", { class: "edit-box", style: "margin-top:8px", onsubmit: async e => {
+        e.preventDefault(); const name = val("vk-name").trim(); if (!name) { say("Give the equipment a name, e.g. GPU server."); return; }
+        const data = { name, location: val("vk-loc").trim(), username: val("vk-user").trim(), password: val("vk-pass"), url: vaultUrl(val("vk-url")), notes: val("vk-notes").trim() };
+        if (await write(db => db.collection("vault").add(data), name + " added")) { ["vk-name", "vk-loc", "vk-user", "vk-pass", "vk-url", "vk-notes"].forEach(id => document.getElementById(id).value = ""); e.target.closest("details").open = false; }
+      } },
+      h("div", { class: "row" }, f("vk-name", "Equipment", { maxlength: "120", placeholder: "e.g. GPU server (Dell R740)" }), f("vk-loc", "Location (optional)", { maxlength: "120", placeholder: "e.g. Lab 204, rack 2" })),
+      h("div", { class: "row" }, f("vk-user", "Username / login", { maxlength: "200", autocomplete: "off" }), f("vk-pass", "Password", { maxlength: "300", autocomplete: "new-password" })),
+      h("div", { class: "row" }, f("vk-url", "Link / IP (optional)", { maxlength: "500", placeholder: "e.g. ssh user@10.0.0.5 or https://…" }), f("vk-notes", "Notes (optional)", { maxlength: "1000", placeholder: "e.g. Book before long runs" })),
+      h("div", null, h("button", { class: "btn", type: "submit", text: "Add to list" })))) : null;
+  return h("section", { class: "panel sec-vault" },
+    h("div", { class: "panel-head" }, h("h3", { text: "Lab equipment" }), h("span", { class: "muted", id: "vk-count" })),
+    h("p", { class: "note", text: S.isOwner ? "Equipment and shared logins for the lab. Every current student can see this list (passwords stay hidden until “Show”); alumni can't. Only you can add or change entries. Don't keep personal or financial passwords here." : "Shared lab equipment and logins. Keep them within the lab. Ask your supervisor if something here is out of date." }),
+    form, h("ul", { class: "vault", id: "vk-list" }));
+}
+/** Links stay as typed (ssh commands, IP addresses); only "www.…" gets https:// added. */
+function vaultUrl(u) { u = String(u || "").trim(); return /^www\./i.test(u) ? "https://" + u : u; }
+function copyText(t, what) { navigator.clipboard.writeText(t).then(() => say(what + " copied"), () => say("Couldn't copy here. Select it and press Ctrl+C.")); }
+function refreshVault() {
+  const list = document.getElementById("vk-list"); if (!list) return;
+  if (document.activeElement && list.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+  const items = [...(S.vault || [])].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  document.getElementById("vk-count").textContent = items.length ? plural(items.length, "item") : "";
+  list.replaceChildren(...(items.length ? items.map(v => {
+    const pw = h("span", { class: "mono pw", text: v.password ? "••••••••" : "—" });
+    const show = v.password ? h("button", { class: "btn ghost small", type: "button", text: "Show", onclick: () => { const on = show.textContent === "Show"; pw.textContent = on ? v.password : "••••••••"; show.textContent = on ? "Hide" : "Show"; } }) : null;
+    let edit = null;
+    if (S.isOwner) {
+      const fi = (k, label, attrs = {}) => { const i = h("input", { value: v[k] || "", maxlength: "500", ...attrs }); i.dataset.k = k; return h("label", { class: "fieldlabel" }, label, i); };
+      let armed = null; const del = h("button", { class: "btn danger small", type: "button", text: "Delete" });
+      del.onclick = () => { if (!armed) { del.textContent = "Confirm delete"; del.classList.add("armed"); armed = setTimeout(() => { armed = null; del.textContent = "Delete"; del.classList.remove("armed"); }, 4000); return; } clearTimeout(armed); write(db => db.doc("vault/" + v.id).delete(), v.name + " removed"); };
+      edit = h("details", { class: "sub" }, h("summary", { text: "Edit" }), h("form", { class: "edit-box", style: "margin-top:8px", onsubmit: async e => {
+          e.preventDefault(); const data = {}; e.target.querySelectorAll("input[data-k]").forEach(i => data[i.dataset.k] = i.dataset.k === "url" ? vaultUrl(i.value) : i.value.trim());
+          if (!data.name) { say("The name can't be empty."); return; }
+          await write(db => db.doc("vault/" + v.id).set(data), "Saved");
+        } },
+        h("div", { class: "row" }, fi("name", "Equipment"), fi("location", "Location")), h("div", { class: "row" }, fi("username", "Username", { autocomplete: "off" }), fi("password", "Password", { autocomplete: "new-password" })),
+        h("div", { class: "row" }, fi("url", "Link / IP"), fi("notes", "Notes")), h("div", { class: "row-btns" }, h("button", { class: "btn small", type: "submit", text: "Save" }), del)));
+    }
+    const isLink = /^https?:\/\//i.test(v.url || "");
+    return h("li", { class: "vk" },
+      h("div", { class: "vk-head" }, h("b", { text: v.name }), v.location ? h("span", { class: "muted", text: v.location }) : null, h("span", { class: "muted vk-upd", text: v.updatedAt ? "updated " + fmtD(localDate(v.updatedAt)) : "" })),
+      h("div", { class: "vk-grid" },
+        v.username ? h("div", { class: "vk-row" }, h("span", { class: "rp-k", text: "Login" }), h("span", { class: "mono", text: v.username }), h("button", { class: "btn ghost small", type: "button", text: "Copy", onclick: () => copyText(v.username, "Login") })) : null,
+        v.password ? h("div", { class: "vk-row" }, h("span", { class: "rp-k", text: "Password" }), pw, show, h("button", { class: "btn ghost small", type: "button", text: "Copy", onclick: () => copyText(v.password, "Password") })) : null,
+        v.url ? h("div", { class: "vk-row" }, h("span", { class: "rp-k", text: "Link" }), isLink ? h("a", { class: "textlink", href: v.url, target: "_blank", rel: "noopener", text: v.url }) : h("span", { class: "mono", text: v.url }), h("button", { class: "btn ghost small", type: "button", text: "Copy", onclick: () => copyText(v.url, "Link") })) : null),
+      v.notes ? h("p", { class: "note", text: v.notes }) : null, edit);
+  }) : [h("li", { class: "note", text: S.isOwner ? "Nothing here yet. Use “+ Add equipment” for the GPU server, test devices, shared accounts…" : "Your supervisor hasn't added any equipment yet." })]));
+}
+
 /* ---------- publications ---------- */
 /* "__sup" stands for the supervisor's own workspace (their papers and reading list live under supervisor/me/). */
 const SUP = "__sup";
@@ -951,7 +1171,7 @@ function papersOf(sid) {
     .concat(sid ? (S.supPapers || []).filter(p => (p.coauthors || []).includes(sid)) : []);   // the supervisor's papers listing this student
 }
 /** Papers counted at the top of the dashboard: students' papers in the chosen course, plus the supervisor's own when showing everyone. Matches Supervisor → My papers. */
-function labPapers() { return S.papers.filter(p => inScope(p.studentId)).concat(S.course === "all" ? (S.supPapers || []) : []); }
+function labPapers() { return S.papers.filter(p => inScope(p.studentId, true)).concat(S.course === "all" ? (S.supPapers || []) : []); }
 function ownPapers(sid) { return S.papers.filter(p => p.studentId === sid); }
 function canEditPaper(p) { return S.canWrite && (S.isOwner || p.studentId === myKey()); }
 /** Name of anyone in the lab (the supervisor sees all records; students get names from the lab list). */
@@ -1172,7 +1392,8 @@ function buildStudent(s) {
         h("h2", { id: "s-name", text: s.name }),
         s.topic ? h("p", { class: "topic", text: s.topic }) : null,
         S.canWrite ? emailRow(s) : null),
-      h("div", { class: "s-controls" }, h("label", { class: "fieldlabel" }, "Course", stageSel), S.isOwner ? resetBox(s) : null, rm)),
+      h("div", { class: "s-controls" }, h("label", { class: "fieldlabel" }, "Course", stageSel), S.isOwner ? resetBox(s) : null, S.isOwner ? alumniBtn(s) : null, rm)),
+    isAlum(s) ? h("p", { class: "alumni-banner", text: (S.isOwner ? s.name + " is alumni" : "You're alumni") + (s.alumniSince ? " (since " + fmtD(s.alumniSince) + ")" : "") + ". Records are kept, and they're read-only" + (S.isOwner ? " for the student." : ". Contact your supervisor if something needs changing.") }) : null,
     h("div", { id: "next-banner" }),
     h("div", { class: "s-figs", id: "s-figs" }));
 
@@ -1254,7 +1475,8 @@ function buildStudent(s) {
   const panes = {
     tasks: h("div", { class: "tabpane", "data-pane": "tasks" }, tasks),
     refs: h("div", { class: "tabpane", "data-pane": "refs" }, refsPanel),
-    confs: S.isOwner ? null : h("div", { class: "tabpane", "data-pane": "confs" }, confPanelEl()),
+    confs: S.isOwner ? null : h("div", { class: "tabpane", "data-pane": "confs" }, confPanelEl(), isAlum(s) ? null : vaultPanel()),
+    progress: h("div", { class: "tabpane", "data-pane": "progress" }, reportPanel(s), goalsPanel(s)),
     papers: h("div", { class: "tabpane", "data-pane": "papers" }, papersPanel),
     meetings: h("div", { class: "tabpane", "data-pane": "meetings" },
       h("section", { class: "panel sec-meet" }, h("div", { class: "panel-head" }, h("h3", { text: "Scheduled meetings" }), h("span", { class: "muted", id: "stu-sched-count" })),
@@ -1265,9 +1487,9 @@ function buildStudent(s) {
     reviews: S.isOwner ? null : h("div", { class: "tabpane", "data-pane": "reviews" }, reviewsPanel()) };
   const tabBtn = (k, l) => h("button", { type: "button", role: "tab", "data-tab": k, class: "tab-" + k, "aria-selected": S.tab === k ? "true" : "false",
     onclick: () => { S.tab = k; showTab(); } }, l, h("span", { class: "n", id: "tabn-" + k }));
-  const tabs = h("div", { class: "tabs", role: "tablist" }, tabBtn("tasks", "Tasks"), tabBtn("papers", "Publications"), tabBtn("refs", "Read articles"), S.isOwner ? null : tabBtn("confs", "Conferences"), tabBtn("meetings", "Meetings"), tabBtn("messages", "Messages"), S.isOwner ? null : tabBtn("reviews", "Reviews"), tabBtn("profile", "Profile & leave"));
+  const tabs = h("div", { class: "tabs", role: "tablist" }, tabBtn("tasks", "Tasks"), tabBtn("progress", "Progress"), tabBtn("papers", "Publications"), tabBtn("refs", "Read articles"), S.isOwner ? null : tabBtn("confs", "Lab"), tabBtn("meetings", "Meetings"), tabBtn("messages", "Messages"), S.isOwner ? null : tabBtn("reviews", "Reviews"), tabBtn("profile", "Profile & leave"));
   if (S.isOwner && S.tab === "confs") S.tab = "tasks";
-  d.replaceChildren(...[head, tabs, panes.tasks, panes.papers, panes.refs, panes.confs, panes.meetings, panes.messages, panes.reviews, panes.profile].filter(Boolean));
+  d.replaceChildren(...[head, tabs, panes.tasks, panes.progress, panes.papers, panes.refs, panes.confs, panes.meetings, panes.messages, panes.reviews, panes.profile].filter(Boolean));
   showTab();
   updSig = null; pupdSig = null;
 }
@@ -1825,6 +2047,8 @@ function refreshStudent(s) {
   refreshProfile(s);
   refreshMessages(s);
   refreshReviews();
+  refreshProgress(s);
+  refreshVault();
   document.querySelectorAll("#task-filters button").forEach(b => b.setAttribute("aria-pressed", b.dataset.f === S.filter ? "true" : "false"));
   open.sort(sortTasks); done.sort((a, b) => (doneDateOf(b) || "").localeCompare(doneDateOf(a) || ""));
   const groupHead = (label, n) => h("div", { class: "task-group" }, h("span", { text: label }), h("span", { class: "mono", text: String(n) }));
@@ -1976,6 +2200,10 @@ function renderDetail(force) {
   if (!S.isOwner && S.sel === null && S.loaded >= NCOLL && S.students.length) S.sel = S.students[0].id;
   if (S.sel === null) { builtFor = null; renderOverview(); return; }
   if (S.sel === "__sched") { S.sel = "__mine"; S.supTab = "meetings"; builtFor = null; }   // meetings now live under Supervisor
+  if (S.sel === "__reports" || S.sel === "__vault") {
+    if (builtFor !== S.sel || force) { document.getElementById("detail").replaceChildren(S.sel === "__reports" ? reportsPage() : h("div", null, vaultPanel())); builtFor = S.sel; }
+    S.sel === "__reports" ? refreshReportsPage() : refreshVault(); return;
+  }
   if (S.sel === "__mine") {
     if (builtFor !== "__mine" || force) { document.getElementById("detail").replaceChildren(supPage()); builtFor = "__mine"; showSupTab(); }
     refreshSup(); return;
@@ -2026,14 +2254,14 @@ function restoreNav() {
 /* ---------- start-up: sign-in check, role, live data ---------- */
 const subs = {};
 function rebuildFlat() {
-  for (const k of ["tasks", "meetings", "papers", "refs", "schedule", "leaves", "messages", "msgstate"]) S[k] = Object.values(subs).flatMap(x => x.data[k] || []);
+  for (const k of ["tasks", "meetings", "papers", "refs", "schedule", "leaves", "messages", "msgstate", "reports", "goals", "goalreview"]) S[k] = Object.values(subs).flatMap(x => x.data[k] || []);
   const have = new Set(S.papers.map(p => p.studentId + "/" + p.id));
   S.papers.push(...(S.sharedPapers || []).filter(p => !have.has(p.studentId + "/" + p.id)));   // papers a labmate added with this student as co-author
 }
 function watchStudent(sid) {
   if (subs[sid]) return;
   const entry = subs[sid] = { data: {}, un: [] };
-  for (const k of ["tasks", "meetings", "papers", "refs", "schedule", "leaves", "messages", "msgstate"]) entry.un.push(S.db.collection(C(k, sid)).onSnapshot(snap => {
+  for (const k of ["tasks", "meetings", "papers", "refs", "schedule", "leaves", "messages", "msgstate", "reports", "goals", "goalreview"]) entry.un.push(S.db.collection(C(k, sid)).onSnapshot(snap => {
     entry.data[k] = snap.docs.map(doc => ({ ...doc.data(), id: doc.id, studentId: sid })); rebuildFlat(); renderAll();
   }, err => say("Couldn't load some " + k + ". Reload the page to try again.")));
 }
@@ -2104,6 +2332,7 @@ function bellOpen(e) {
   if (e.tab && e.tab.indexOf("group:") === 0) { const gid = e.tab.slice(6); if (S.isOwner) select("__g:" + gid); else { S.tab = "messages"; S.thread = gid; select(S.sel); } return; }
   if (e.tab === "messages") S.thread = "dm";
   if (S.isOwner && e.tab === "papers" && !e.student) { S.supTab = "papers"; select("__mine"); return; }
+  if (e.tab === "lab") { if (S.isOwner) select("__vault"); else { S.tab = "confs"; select(S.sel); } return; }
   if (e.tab === "reviews") { if (S.isOwner) { S.supTab = "reviews"; select("__mine"); } else { S.tab = "reviews"; select(S.sel); } return; }
   if (e.tab === "confs") { if (S.isOwner) select("__confs"); else { S.tab = "confs"; select(S.sel); } return; }
   if (S.isOwner) { if (!e.student || !S.students.some(x => x.id === e.student)) { select(null); return; } S.tab = e.tab || "tasks"; select(e.student); }
@@ -2194,6 +2423,7 @@ export async function start(pageRole) {
     };
     db.collection("supervisor/me/papers").onSnapshot(snap => { S.supPapers = snap.docs.map(d => ({ ...d.data(), id: d.id, studentId: SUP })); renderAll(); }, () => {});
     db.collection("reviews").onSnapshot(snap => { S.reviews = snap.docs.map(d => ({ ...d.data(), id: d.id })); renderAll(); }, () => {});
+    db.collection("vault").onSnapshot(snap => { S.vault = snap.docs.map(d => ({ ...d.data(), id: d.id })); renderAll(); }, () => {});
     db.collection("supervisor/me/refs").onSnapshot(snap => { S.supRefs = snap.docs.map(d => ({ ...d.data(), id: d.id, studentId: SUP })); renderAll(); }, () => {});
     db.collection("supervisor/me/items").onSnapshot(snap => {
       S.mine = snap.docs.map(d => ({ ...d.data(), id: d.id }));
@@ -2214,6 +2444,8 @@ export async function start(pageRole) {
       if (!snap.exists) { say("Your record was removed by the supervisor."); setTimeout(signOut, 2500); return; }
       S.students = [{ ...snap.data(), id: key }];
       S.myName = snap.data().name || S.myName;
+      const canW = snap.data().status !== "alumni"; if (canW !== S.canWrite) { S.canWrite = canW; builtFor = null; }   // alumni: read-only
+      if (!S.vaultSub && canW) S.vaultSub = db.collection("vault").onSnapshot(sn => { S.vault = sn.docs.map(d => ({ ...d.data(), id: d.id })); renderAll(); }, () => {});
       showAccount(S.myName, "Student · " + (snap.data().admissionNo || key.toUpperCase()) + " · " + courseOf(snap.data()));
       watchStudent(key); S.sel = key;
       if (!S.revSub) S.revSub = db.collection("reviews").onSnapshot(sn => { S.reviews = sn.docs.map(d => ({ ...d.data(), id: d.id })); renderAll(); }, () => {});

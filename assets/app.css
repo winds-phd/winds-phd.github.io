@@ -631,3 +631,45 @@ details.task.review { background: var(--surface); }
 .rv-compose textarea { width: 100%; }
 .rv-actions { margin-top: 10px; align-items: center; }
 .rv-actions select { width: auto; }
+
+/* ---------- progress: weekly reports and semester goals ---------- */
+.panel.sec-progress { background: var(--mine-bg); border-color: var(--mine-line); }
+.sec-progress h3 { color: var(--mine-ink); }
+.sec-progress + .sec-progress { margin-top: 20px; }
+.tabs button.tab-progress[aria-selected="true"] { background: var(--mine-bg); border-bottom-color: var(--mine-ink); color: var(--mine-ink); }
+.tabs button.tab-progress::before { background: var(--mine-ink); }
+.tabs button.tab-progress .n:not(:empty) { color: var(--bad); font-weight: 600; }
+.rp-card { display: grid; gap: 8px; padding: 12px 14px; margin-top: 10px; border: 1px solid var(--mine-line); border-radius: 10px; background: var(--surface); }
+.rp-card.has-blk { box-shadow: inset 3px 0 0 var(--bad); }
+.rp-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; justify-content: space-between; }
+.rp-body { display: grid; gap: 6px; }
+.rp-row { display: grid; grid-template-columns: 76px 1fr; gap: 10px; }
+.rp-k { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding-top: 3px; }
+.rp-v { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rp-row.blk .rp-v { color: var(--bad); }
+.rp-reply { display: grid; gap: 6px; }
+.rp-reply textarea { width: 100%; }
+.week-nav { align-items: center; }
+.week-label { font-weight: 500; min-width: 170px; text-align: center; }
+.rw-summary { padding: 10px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--mine-line); }
+ul.goals { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+.goal { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; border: 1px solid var(--mine-line); border-radius: 8px; background: var(--surface); }
+.goal-check { display: flex; gap: 10px; align-items: flex-start; flex: 1 1 260px; min-width: 0; cursor: pointer; }
+.goal-check input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; }
+.goal.done .goal-check span { text-decoration: line-through; color: var(--muted); }
+.gl-add { display: flex; gap: 8px; }
+.gl-add input { flex: 1; min-width: 0; }
+.gl-review { display: grid; gap: 8px; margin-top: 14px; }
+.fb.fb-inline.student { background: var(--mine-bg); border-color: var(--mine-line); }
+/* ---------- alumni ---------- */
+.alumni-banner { margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; background: var(--sunk); color: var(--muted); font-size: 0.9rem; }
+/* ---------- lab equipment ---------- */
+.panel.sec-vault { margin-top: 20px; }
+ul.vault { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.vk { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); display: grid; gap: 8px; }
+.vk-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.vk-upd { margin-left: auto; font-size: 0.78rem; }
+.vk-grid { display: grid; gap: 6px; }
+.vk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.vk-row .rp-k { width: 76px; padding: 0; }
+.vk-row .mono { overflow-wrap: anywhere; }
