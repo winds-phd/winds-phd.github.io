@@ -82,6 +82,11 @@ When adding or editing a paper there are two co-author fields:
 - **You:** **Weekly reports** in the left column shows every current student's report for one week on a single page. It lists who hasn't filled it, highlights blockers in red, and lets you reply under each report. Use ‹ Previous / Next › to move between weeks. Each student's Progress tab also shows their full history.
 - **Reminder:** on Friday from 5 PM (India time), current students without a report get one gentle email and bell reminder. It's sent once per week, never to alumni, and needs the email timer from `setupNotifications`.
 
+## Lab activity
+- **Lab activity** in the left column shows a heat-map: one row per current student, one square per week (last 8 or 12 weeks, or 6 months). A square gets darker with more work recorded that week: the weekly report, tasks finished, task and paper updates, and semester goals achieved.
+- Quiet weeks have a dashed orange outline; weeks mostly on approved leave are striped and don't count as quiet; weeks before the Lab joined date are blank.
+- "Quiet lately" at the top names anyone with 2 or more quiet weeks in a row. Tap any square to see what happened that week, then **Open student**. The course filter (All / PhD / Masters) applies.
+
 ## Semester goals
 - On the **Progress** tab: 3–5 goals per semester (Monsoon = Jul–Dec, Winter = Jan–Jun). The student or you can add goals (at most 5) and tick them off; each shows who added it and when it was done.
 - **Semester review:** at the end, the student writes a reflection and you write remarks. Each sees the other's, the box shows "3 of 4 achieved", and earlier semesters stay available in the Semester menu.

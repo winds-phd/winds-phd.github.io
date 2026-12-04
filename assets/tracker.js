@@ -1,4 +1,4 @@
-import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261204-2330";
+import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261204-2355";
 
 const COURSES = ["PhD", "Masters", "B-Tech"];
 function courseOf(s) { return s.course || (COURSES.includes(s.stage) ? s.stage : "PhD"); }
@@ -165,6 +165,9 @@ function renderRoster() {
     h("button", { class: "r-item r-reports", type: "button", "aria-current": S.sel === "__reports" ? "true" : "false", onclick: () => select("__reports") },
       h("span", { class: "nm", text: "Weekly reports" }),
       h("span", { class: "meta", text: (() => { const w = weekStart(todayStr()), act = activeStudents(), got = act.filter(x => reportFor(x.id, w)).length; return act.length ? got + " of " + act.length + " filled this week" : "Students' weekly progress"; })() })),
+    h("button", { class: "r-item r-activity", type: "button", "aria-current": S.sel === "__activity" ? "true" : "false", onclick: () => select("__activity") },
+      h("span", { class: "nm", text: "Lab activity" }),
+      h("span", { class: "meta", text: (() => { const q = activeStudents().filter(x => quietStreak(x) >= 2).length; return q ? plural(q, "student") + " quiet for 2+ weeks" : "Who's been active, week by week"; })() })),
     h("button", { class: "r-item r-conf", type: "button", "aria-current": S.sel === "__confs" ? "true" : "false", onclick: () => select("__confs") },
       h("span", { class: "nm", text: "Upcoming conferences" }),
       h("span", { class: "meta", text: (() => { const n = (S.confs || []).filter(c => !c.deadline || diff(todayStr(), c.deadline) >= 0).length; return n ? plural(n, "upcoming deadline") : "Add and view conference deadlines"; })() })),
@@ -1048,6 +1051,88 @@ function refreshReportsPage(force) {
       h("div", { class: "rp-head" }, h("button", { class: "linkish", type: "button", text: x.name, onclick: () => { S.tab = "progress"; select(x.id); } }), h("span", { class: "muted", text: courseOf(x) + " · " + fmtD(localDate(r.submittedAt || Date.now())) })),
       reportBody(r), replyBox(x.id, r)); })
     : [h("p", { class: "note", text: "No reports for this week yet." })]));
+}
+
+/* ---------- lab activity heat-map (supervisor) ---------- */
+function joinedOn(s) { return s.labJoined || (s.createdAt > 1e12 ? localDate(s.createdAt) : ""); }
+/** What a student did in the week starting Monday w: report, tasks finished, task/paper updates, goals achieved. */
+function weekActivity(s, w) {
+  const end = addDaysStr(w, 6), inW = d => !!d && d >= w && d <= end;
+  const tasks = tasksOf(s.id);
+  const report = !!reportFor(s.id, w);
+  const done = tasks.filter(t => isDone(t) && inW(doneDateOf(t))).length;
+  const tUpd = tasks.reduce((n, t) => n + (t.history || []).filter(x => inW(x.date) && x.via !== "assigned" && x.status !== "Done").length, 0);
+  const pUpd = ownPapers(s.id).reduce((n, p) => n + (p.history || []).filter(x => inW(x.date)).length, 0);
+  const goals = (S.goals || []).filter(g => g.studentId === s.id && g.done && inW(g.doneOn)).length;
+  const leaveDays = leavesOf(s.id).filter(l => l.status === "Approved" && l.from && l.to).reduce((n, l) => {
+    const a = l.from > w ? l.from : w, b = l.to < end ? l.to : end; return n + (a <= b ? diff(a, b) + 1 : 0); }, 0);
+  const score = (report ? 2 : 0) + done * 2 + tUpd + pUpd + goals * 2;
+  const level = !score ? 0 : score <= 2 ? 1 : score <= 4 ? 2 : score <= 7 ? 3 : 4;
+  const j = joinedOn(s);
+  return { report, done, tUpd, pUpd, goals, score, level, leave: leaveDays >= 4, before: !!j && end < j, future: w > todayStr() };
+}
+function activityText(a) {
+  if (a.before) return "Before joining the lab";
+  const bits = [a.report ? "Weekly report filled" : "No weekly report"];
+  if (a.done) bits.push(plural(a.done, "task") + " finished");
+  if (a.tUpd) bits.push(plural(a.tUpd, "task update"));
+  if (a.pUpd) bits.push(plural(a.pUpd, "paper update"));
+  if (a.goals) bits.push(plural(a.goals, "goal") + " achieved");
+  if (a.leave) bits.push("on leave most of the week");
+  return bits.join(" · ");
+}
+/** Completed weeks in a row with nothing recorded (leave weeks are skipped, not counted). */
+function quietStreak(s) {
+  let w = addDaysStr(weekStart(todayStr()), -7), n = 0;
+  for (let i = 0; i < 26; i++, w = addDaysStr(w, -7)) {
+    const a = weekActivity(s, w); if (a.before) break; if (a.score) break; if (a.leave) continue; n++;
+  }
+  return n;
+}
+function activityPage() {
+  const range = h("select", { id: "ac-range", "aria-label": "How many weeks", onchange: e => { S.actWeeks = Number(e.target.value); refreshActivity(); } },
+    h("option", { value: "8", text: "Last 8 weeks" }), h("option", { value: "12", text: "Last 12 weeks" }), h("option", { value: "26", text: "Last 6 months" }));
+  range.value = String(S.actWeeks || 12);
+  const sw = (cls, t) => h("span", { class: "ac-leg" }, h("i", { class: "ac-cell " + cls }), t);
+  return h("section", { class: "panel sec-activity" },
+    h("div", { class: "panel-head" }, h("h3", { text: "Lab activity" }), range),
+    h("p", { class: "note", text: "Each square is one week for one student. It gets darker with more work recorded that week: the weekly report, tasks finished, task and paper updates, and semester goals achieved. Empty squares are quiet weeks. Tap a square to see what happened." }),
+    h("div", { id: "ac-quiet" }),
+    h("div", { class: "ac-scroll" }, h("table", { class: "ac-grid", id: "ac-grid" })),
+    h("div", { class: "ac-legend" }, sw("lv0 quiet", "Quiet"), sw("lv1", ""), sw("lv2", ""), sw("lv3", ""), sw("lv4", "More active"), sw("leave", "On leave"), sw("before", "Not joined yet")),
+    h("div", { id: "ac-detail", class: "ac-detail" }));
+}
+function refreshActivity() {
+  const grid = document.getElementById("ac-grid"); if (!grid) return;
+  const n = S.actWeeks || 12, cur = weekStart(todayStr());
+  const weeks = Array.from({ length: n }, (_, i) => addDaysStr(cur, -7 * (n - 1 - i)));
+  const studs = activeStudents().filter(x => inScope(x.id)).sort((a, b) => a.name.localeCompare(b.name));
+  const short = d => parseD(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const head = h("tr", null, h("th", { class: "ac-name", scope: "col", text: "Student" }),
+    ...weeks.map((w, i) => h("th", { scope: "col", class: w === cur ? "ac-now" : "", title: "Week of " + weekLabel(w) }, i % 2 && n > 12 ? "" : w === cur ? "This wk" : short(w))));
+  const rows = studs.map(s => h("tr", null,
+    h("th", { scope: "row", class: "ac-name" }, h("button", { class: "linkish", type: "button", text: s.name, onclick: () => { S.tab = "progress"; select(s.id); } }), h("span", { class: "muted", text: courseOf(s) })),
+    ...weeks.map(w => {
+      const a = weekActivity(s, w), sel = S.actSel && S.actSel.sid === s.id && S.actSel.w === w;
+      const cls = a.before ? "before" : a.score ? "lv" + a.level : a.leave ? "leave" : w === cur ? "lv0" : "lv0 quiet";
+      const label = s.name + ", week of " + weekLabel(w) + ": " + activityText(a);
+      return h("td", { class: w === cur ? "ac-now" : "" }, h("button", { type: "button", class: "ac-cell " + cls + (sel ? " sel" : ""), title: label, "aria-label": label,
+        onclick: () => { S.actSel = sel ? null : { sid: s.id, w }; refreshActivity(); } }));
+    })));
+  const first = !grid.firstChild;
+  grid.replaceChildren(h("thead", null, head), h("tbody", null, ...rows));
+  if (first) { const sc = grid.parentElement; sc.scrollLeft = sc.scrollWidth; }   // phones: start at the latest weeks
+  const quiet = studs.map(s => [s, quietStreak(s)]).filter(x => x[1] >= 2).sort((a, b) => b[1] - a[1]);
+  document.getElementById("ac-quiet").replaceChildren(!studs.length ? h("p", { class: "note", text: "No current students yet." }) :
+    quiet.length ? h("div", { class: "rw-summary ac-warn" }, h("b", { text: "Quiet lately: " }), ...quiet.map(([s, k], i) => [i ? ", " : "", h("button", { class: "linkish", type: "button", text: s.name, onclick: () => { S.tab = "progress"; select(s.id); } }), " (" + k + " weeks)"]).flat())
+      : h("div", { class: "rw-summary" }, h("b", { text: "No one has been quiet for 2 weeks or more." })));
+  const box = document.getElementById("ac-detail"), x = S.actSel && studs.find(s => s.id === S.actSel.sid);
+  if (!x) { S.actSel = null; box.replaceChildren(); return; }
+  const w = S.actSel.w, a = weekActivity(x, w), r = reportFor(x.id, w);
+  box.replaceChildren(h("div", { class: "rp-card" },
+    h("div", { class: "rp-head" }, h("b", { text: x.name + " · week of " + weekLabel(w) }),
+      h("button", { class: "btn ghost small", type: "button", text: "Open student", onclick: () => { S.tab = "progress"; select(x.id); } })),
+    h("p", { text: activityText(a) }), r ? reportBody(r) : null));
 }
 
 /* ---------- semester goals ---------- */
@@ -2003,7 +2088,7 @@ function refreshConfs() {
   document.getElementById("conf-count").textContent = up.length + " upcoming" + (past.length ? " · " + past.length + " past" : "");
   list.replaceChildren(...(up.length ? up.map(confItem) : [h("li", null, h("p", { class: "note", text: "No upcoming conferences yet. Add one below." }))]),
     ...(past.length ? [h("li", null, h("details", { class: "sub" }, h("summary", { text: plural(past.length, "past conference") }), h("ul", { class: "refs", style: "margin-top:8px" }, past.map(confItem))))] : []));
-  const n = document.getElementById("tabn-confs"); if (n) n.textContent = up.length;
+  const n = document.getElementById("tabn-confs"); if (n) n.textContent = "";   // the tab is "Lab" (conferences + equipment), so a number there would be misleading
 }
 
 function refItem(r) {
@@ -2200,6 +2285,10 @@ function renderDetail(force) {
   if (!S.isOwner && S.sel === null && S.loaded >= NCOLL && S.students.length) S.sel = S.students[0].id;
   if (S.sel === null) { builtFor = null; renderOverview(); return; }
   if (S.sel === "__sched") { S.sel = "__mine"; S.supTab = "meetings"; builtFor = null; }   // meetings now live under Supervisor
+  if (S.sel === "__activity") {
+    if (builtFor !== S.sel || force) { document.getElementById("detail").replaceChildren(activityPage()); builtFor = S.sel; }
+    refreshActivity(); return;
+  }
   if (S.sel === "__reports" || S.sel === "__vault") {
     if (builtFor !== S.sel || force) { document.getElementById("detail").replaceChildren(S.sel === "__reports" ? reportsPage() : h("div", null, vaultPanel())); builtFor = S.sel; }
     S.sel === "__reports" ? refreshReportsPage() : refreshVault(); return;

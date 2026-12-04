@@ -209,10 +209,10 @@ function dispatch_(action, req) {
       return {};
     }
 
-    case "upload": return uploadFile_(requireUser_(req), req);
+    case "upload": return uploadFile_(writer_(req), req);
     case "calFeed": return calFeed_(requireUser_(req), !!req.reset);
-    case "reviewComment": return reviewComment_(requireUser_(req), req);
-    case "reviewStatus": return reviewStatus_(requireUser_(req), req);
+    case "reviewComment": return reviewComment_(writer_(req), req);
+    case "reviewStatus": return reviewStatus_(writer_(req), req);
     case "file": return getFile_(requireUser_(req), req);
 
     case "sync": {
@@ -232,16 +232,21 @@ function dispatch_(action, req) {
     }
 
     case "set": case "update": {
-      const u = requireUser_(req), segs = docPath_(req.path), path = segs.join("/");
+      const u = writer_(req), segs = docPath_(req.path), path = segs.join("/");
       if (!canSee_(u, segs)) fail_("permission-denied", "You don't have access to this record.");
       let data = req.data;
       if (!data || typeof data !== "object" || Array.isArray(data)) fail_("invalid-argument", "A record must be an object.");
       const cur = getDoc_(path), prevRev = currentRev_();
       if (u.role === "student" && segs[0] === "students" && segs[1] !== u.login.slice(8)) fail_("permission-denied", "Only the student who added this paper, or the supervisor, can change it.");
       if (u.role === "student" && segs[0] === "supervisor") fail_("permission-denied", "Only the supervisor can change the supervisor's papers.");
-      if (segs[0] === "reviews") { if (u.role !== "supervisor") fail_("permission-denied", "Use the review's own buttons to comment or submit."); data = checkReview_(data, cur); }
       if (segs[0] === "conferences" && u.role !== "supervisor" && cur && cur.createdBy !== u.login) fail_("permission-denied", "You can only change conference entries you added.");
       if (action === "update") { if (!cur) fail_("not-found", "That record no longer exists."); data = Object.assign({}, cur, data); }
+      if (segs[0] === "reviews") { if (u.role !== "supervisor") fail_("permission-denied", "Use the review's own buttons to comment or submit."); data = checkReview_(data, cur); }
+      if (segs[0] === "vault") { if (u.role !== "supervisor") fail_("permission-denied", "Only the supervisor can change the lab equipment list."); data = cleanVault_(data); }
+      if (u.role === "student" && segs[0] === "students" && segs.length === 2) { ["status", "alumniSince"].forEach(k => { if (cur && cur[k] !== undefined) data[k] = cur[k]; else delete data[k]; }); }
+      if (segs[0] === "students" && segs[2] === "reports" && segs.length === 4) data = cleanReport_(u, segs[3], cur, data);
+      if (segs[0] === "students" && segs[2] === "goalreview" && segs.length === 4) { if (u.role === "student") data.supNote = cur ? cur.supNote || "" : ""; else data.studentNote = cur ? cur.studentNote || "" : (data.studentNote || ""); }
+      if (segs[0] === "students" && segs[2] === "goals" && segs.length === 4) data = cleanGoal_(data);
       if (isLeave_(segs)) data = checkLeave_(u, cur, data);
       if ((segs[0] === "students" || segs[0] === "supervisor") && segs[2] === "papers" && segs.length === 4) data.coauthors = cleanCoauthors_(data.coauthors, segs[1]);
       if (segs[0] === "students" && segs[2] === "messages") fail_("permission-denied", "Messages can't be edited. Delete it and send a new one.");
@@ -255,7 +260,7 @@ function dispatch_(action, req) {
     }
 
     case "delete": {
-      const u = requireUser_(req), segs = docPath_(req.path), path = segs.join("/");
+      const u = writer_(req), segs = docPath_(req.path), path = segs.join("/");
       if (!canSee_(u, segs)) fail_("permission-denied", "You don't have access to this record.");
       if (u.role === "student" && segs[0] === "students" && segs.length === 2) fail_("permission-denied", "Only the supervisor can remove a student.");
       if (u.role === "student" && segs[0] === "students" && segs[2] === "tasks") fail_("permission-denied", "Only the supervisor can delete tasks.");
@@ -263,6 +268,8 @@ function dispatch_(action, req) {
       if (u.role === "student" && segs[0] === "students" && segs[1] !== u.login.slice(8)) fail_("permission-denied", "Only the student who added this paper, or the supervisor, can delete it.");
       if (u.role === "student" && segs[0] === "supervisor") fail_("permission-denied", "Only the supervisor can delete the supervisor's papers.");
       if (u.role === "student" && segs[0] === "reviews") fail_("permission-denied", "Only the supervisor can remove a review.");
+      if (u.role === "student" && segs[0] === "vault") fail_("permission-denied", "Only the supervisor can remove lab equipment.");
+      if (u.role === "student" && segs[0] === "students" && (segs[2] === "reports" || segs[2] === "goalreview")) fail_("permission-denied", "Reports and semester reviews can be edited but not deleted.");
       if (segs[0] === "groups" && u.role !== "supervisor" && !(segs[2] === "messages" && segs.length === 4 && (getDoc_(path) || {}).createdBy === u.login))
         fail_("permission-denied", segs.length === 2 ? "Only the supervisor can delete a group." : "You can only delete your own messages.");
       if (u.role === "student" && isLeave_(segs)) fail_("permission-denied", "Leave records can't be deleted. Withdraw a pending request instead.");
@@ -285,7 +292,7 @@ function dispatch_(action, req) {
     }
 
     case "add": {
-      const u = requireUser_(req), segs = colPath_(req.path);
+      const u = writer_(req), segs = colPath_(req.path);
       if (!canSee_(u, segs)) fail_("permission-denied", "You don't have access to these records.");
       let data = req.data;
       if (!data || typeof data !== "object" || Array.isArray(data)) fail_("invalid-argument", "A record must be an object.");
@@ -300,6 +307,11 @@ function dispatch_(action, req) {
       if (segs[0] === "students" && segs[2] === "msgstate") fail_("invalid-argument", "Use set for read status.");
       if (segs[0] === "groups") data = checkGroupAdd_(u, segs, data);
       if (segs[0] === "reviews") { if (u.role !== "supervisor" || segs.length !== 1) fail_("permission-denied", "Only the supervisor can assign reviewers."); data = checkReview_(data, null); }
+      if (segs[0] === "vault") { if (u.role !== "supervisor") fail_("permission-denied", "Only the supervisor can add lab equipment."); data = cleanVault_(data); }
+      if (segs[0] === "students" && segs[2] === "goals" && segs.length === 3) {
+        data = cleanGoal_(data);
+        if (loadDocs_().list.filter(d => d.path.indexOf(segs.join("/") + "/") === 0 && d.data.sem === data.sem).length >= 5) fail_("invalid-argument", "A semester can have at most 5 goals. Tick off or remove one first.");
+      }
       if ((segs[0] === "students" || segs[0] === "supervisor") && segs[2] === "papers" && segs.length === 3) data.coauthors = cleanCoauthors_(data.coauthors, segs[1]);   // record who added it, so only they (or the supervisor) can remove it
       const want = String(req.id || "");
       const id = SEGMENT.test(want) && want.length <= 40 ? want : Utilities.getUuid().replace(/-/g, "").slice(0, 20);
@@ -325,6 +337,7 @@ function canSee_(u, segs) {
   if (segs[0] === "groups") return segs.length >= 2 && isMember_(segs[1], u.login.slice("student:".length));
   if (segs.length === 4 && segs[0] === "students" && segs[2] === "papers" && segs[1] !== u.login.slice(8)) return isCoauthor_(segs.join("/"), u.login.slice(8)) || isReviewer_(segs.join("/"), u.login.slice(8));
   if (segs.length === 4 && segs[0] === "supervisor" && segs[2] === "papers") return isCoauthor_(segs.join("/"), u.login.slice(8)) || isReviewer_(segs.join("/"), u.login.slice(8));   // read-only for lab co-authors and reviewers
+  if (segs[0] === "vault") return !isAlumni_(u.login.slice(8));   // lab equipment list: current students can read it
   if (segs[0] === "reviews") { const r = segs.length === 2 ? getDoc_(segs.join("/")) : null, k = u.login.slice(8); return !!r && (r.reviewer === k || isPaperAuthor_(r, k)); }
   return segs.length >= 2 && segs[0] === "students" && segs[1] === u.login.slice("student:".length);
 }
@@ -570,6 +583,7 @@ function sendScheduledEmails() {
     for (const d of docs) {
       if (sent >= MAX_PER_RUN) break;
       const segs = d.path.split("/"), x = d.data;
+      if (segs[0] === "students" && isAlumni_(segs[1])) continue;   // alumni: no reminders
 
       // 1) scheduled meetings: each student's copy, plus one email to the supervisor per meeting
       const rec = segs[2] === "schedule" && x.repeat && x.repeat !== "none";
@@ -639,6 +653,8 @@ function sendScheduledEmails() {
         }
       }
     }
+    // 4) weekly progress report: a gentle reminder on Friday evening to anyone who hasn't filled this week's report
+    if (sent < MAX_PER_RUN) safely_(() => { sent += remindReports_(today, sup); });
     if (changed) bumpRev_();
   } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
 }
@@ -697,6 +713,7 @@ function logChange_(u, op, segs, before, after) {
     if (segs[2] === "messages" && op === "add") return logActivity_(Object.assign(base, { text: who + " in " + gname + ": " + msgPreview_(ex) }));
     return;
   }
+  if (segs[0] === "vault" && segs.length === 2 && op !== "delete") return logActivity_(Object.assign(base, { scope: "all", tab: "lab", text: (op === "add" ? "Lab equipment added: " : "Lab equipment details updated: ") + q(ex.name) }));
   if (segs[0] === "reviews" && segs.length === 2) {
     if (op === "add") { const p = ex.paperTitle ? "“" + ex.paperTitle + "”" : "a paper";
       logActivity_(Object.assign(base, { scope: "review", student: segs[1], tab: "reviews", text: "Review assigned: " + reviewerName_(ex.reviewer) + " to review " + p + " by " + ownerName_(ex.owner) + (ex.due ? " (due " + ex.due + ")" : "") }));
@@ -715,6 +732,7 @@ function logChange_(u, op, segs, before, after) {
   base.student = segs[1];
   const student = (getDoc_("students/" + segs[1]) || {}).name || "a student";
   if (segs.length === 2) {
+    if (op === "update" && before && after && (before.status || "") !== (after.status || "")) return logActivity_(Object.assign(base, { text: after.status === "alumni" ? (after.name || student) + " is now alumni. Records are kept read-only." : (after.name || student) + " is an active student again." }));
     if (op === "update" && before && after && before.course !== after.course && after.course) logActivity_(Object.assign(base, { text: who + " changed the course of " + (after.name || student) + " to " + after.course }));
     return;
   }
@@ -751,6 +769,24 @@ function logChange_(u, op, segs, before, after) {
   }
   if (kind === "meetings" && op === "add") return logActivity_(Object.assign(base, { tab: "meetings", text: who + " recorded a meeting (" + (ex.date || "") + ")" + ((ex.newTasks || []).length ? " with " + ex.newTasks.length + " action item" + (ex.newTasks.length > 1 ? "s" : "") : "") }));
   if (kind === "refs" && op === "add") return logActivity_(Object.assign(base, { tab: "refs", text: who + " added an article " + t + (ex.venue ? " (" + ex.venue + ")" : "") }));
+  if (kind === "reports" && op !== "delete") {
+    const b = before || {}, a = after || {}, wk = "week of " + niceWhen_(segs[3], "").replace(/ \d{4}$/, "");
+    if (u.role === "supervisor" && (a.supComment || "") !== (b.supComment || "") && a.supComment) return logActivity_(Object.assign(base, { tab: "progress", text: "Supervisor replied to your weekly report (" + wk + "): " + a.supComment.slice(0, 120) }));
+    if (u.role === "student" && (a.done !== b.done || a.next !== b.next || a.blockers !== b.blockers)) return logActivity_(Object.assign(base, { tab: "progress", text: who + (before ? " updated" : " submitted") + " the weekly report (" + wk + ")" + (a.blockers ? " · blocker: " + a.blockers.slice(0, 80) : "") }));
+    return;
+  }
+  if (kind === "goals") {
+    const b = before || {}, a = after || {};
+    if (op === "add") return logActivity_(Object.assign(base, { tab: "progress", text: who + " added a semester goal: " + q(ex.text) }));
+    if (op === "update" && !b.done && a.done) return logActivity_(Object.assign(base, { tab: "progress", text: who + " ticked off a goal: " + q(a.text) }));
+    return;
+  }
+  if (kind === "goalreview" && op !== "delete") {
+    const b = before || {}, a = after || {};
+    if ((a.studentNote || "") !== (b.studentNote || "") && u.role === "student") return logActivity_(Object.assign(base, { tab: "progress", text: who + " wrote the semester review" }));
+    if ((a.supNote || "") !== (b.supNote || "") && u.role === "supervisor") return logActivity_(Object.assign(base, { tab: "progress", text: "Supervisor wrote remarks on your semester review" }));
+    return;
+  }
   if (kind === "messages") {
     if (op !== "add") return;
     const pv = msgPreview_(ex);
@@ -883,7 +919,7 @@ function cleanCoauthors_(v, owner) { return (Array.isArray(v) ? v : []).map(Stri
 function labDirectory_() {
   const sup = users_().filter(x => x.role === "supervisor")[0];
   return (sup ? [{ key: "__sup", name: sup.name || "Supervisor", course: "Supervisor" }] : []).concat(loadDocs_().list.filter(d => /^students\/[^/]+$/.test(d.path))
-    .map(d => ({ key: d.path.slice(9), name: (d.data || {}).name || "", course: (d.data || {}).course || (d.data || {}).stage || "PhD" })));
+    .map(d => ({ key: d.path.slice(9), name: (d.data || {}).name || "", course: (d.data || {}).course || (d.data || {}).stage || "PhD", alumni: (d.data || {}).status === "alumni" })));
 }
 
 
@@ -1069,4 +1105,57 @@ function reviewStatus_(u, req) {
     sendMail_(supervisorEmail_(), "Review done: " + x.r.paperTitle, "Supervisor", lines, SUP_LINK_());
   });
   return { rev: rev };
+}
+
+
+/* ================================================================ alumni, weekly reports, semester goals, lab equipment */
+function isAlumni_(key) { return !!key && ((getDoc_("students/" + key) || {}).status === "alumni"); }
+/** Like requireUser_, for anything that changes data: alumni accounts are read-only. */
+function writer_(req) {
+  const u = requireUser_(req);
+  if (u.role === "student" && isAlumni_(u.login.slice(8))) fail_("read-only", "Your account is read-only now that you're alumni. Ask your supervisor if something needs changing.");
+  return u;
+}
+/** Weekly reports live at students/<key>/reports/<Monday of the week>. Students write done / next / blockers;
+ *  the supervisor replies in supComment. Neither side can overwrite the other's part. */
+function cleanReport_(u, week, cur, d) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(week) || new Date(week + "T00:00:00Z").getUTCDay() !== 1) fail_("invalid-argument", "A weekly report belongs to a week starting on Monday.");
+  const t = x => String(x || "").trim().slice(0, 2000);
+  if (u.role === "student") {
+    const out = { done: t(d.done), next: t(d.next), blockers: t(d.blockers), submittedAt: cur && cur.submittedAt ? cur.submittedAt : Date.now(), updatedAt: Date.now() };
+    if (!out.done && !out.next) fail_("invalid-argument", "Write what you did this week and what's next.");
+    ["supComment", "supCommentAt"].forEach(k => { if (cur && cur[k]) out[k] = cur[k]; });
+    return out;
+  }
+  const out = Object.assign({}, cur || {}, { supComment: t(d.supComment), supCommentAt: Date.now() });
+  return out;
+}
+function semOf_(date) { const y = Number(date.slice(0, 4)), m = Number(date.slice(5, 7)); return y + (m >= 7 ? "-2" : "-1"); }
+function cleanGoal_(d) {
+  const text = String(d.text || "").trim().slice(0, 300);
+  if (!text) fail_("invalid-argument", "Write the goal.");
+  const sem = /^\d{4}-[12]$/.test(String(d.sem || "")) ? d.sem : semOf_(istToday_());
+  return Object.assign({}, d, { text: text, sem: sem, done: !!d.done, doneOn: d.done ? (d.doneOn || istToday_()) : "" });
+}
+function cleanVault_(d) {
+  const t = (x, n) => String(x || "").trim().slice(0, n);
+  const out = { name: t(d.name, 120), location: t(d.location, 120), username: t(d.username, 200), password: t(d.password, 300), url: t(d.url, 500), notes: t(d.notes, 1000), updatedAt: Date.now() };
+  if (!out.name) fail_("invalid-argument", "Give the equipment a name, e.g. GPU server.");
+  return out;
+}
+/** Friday from 5 PM (India time): one gentle reminder per week, by email and bell, to current students without this week's report. */
+function remindReports_(today, sup) {
+  const dow = new Date(today + "T00:00:00Z").getUTCDay();
+  if (dow !== 5 || istHour_() < 17) return 0;
+  const monday = addDaysStr_(today, -4), props = PropertiesService.getScriptProperties(), flag = "RPT_REMIND_" + monday;
+  if (props.getProperty(flag)) return 0;
+  props.setProperty(flag, "1");
+  let n = 0;
+  loadDocs_().list.filter(d => /^students\/[^/]+$/.test(d.path) && (d.data || {}).status !== "alumni").forEach(d => {
+    const key = d.path.slice(9);
+    if (getDoc_("students/" + key + "/reports/" + monday)) return;
+    if (sendMail_(studentEmail_(key), "Weekly report reminder", studentName_(key), ["A gentle reminder to fill in this week's progress report: what you did, what's next, and anything blocking you. It takes two minutes.", "Open the Progress tab on the site."], STUDENT_LINK_())) n++;
+    safely_(() => logActivity_({ actor: "system", actorName: "Reminder", role: "system", student: key, scope: "student", tab: "progress", text: "Reminder: this week's progress report isn't filled in yet" }));
+  });
+  return n;
 }

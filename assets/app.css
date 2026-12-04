@@ -673,3 +673,33 @@ ul.vault { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 1
 .vk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .vk-row .rp-k { width: 76px; padding: 0; }
 .vk-row .mono { overflow-wrap: anywhere; }
+
+/* ---------- lab activity heat-map ---------- */
+.panel.sec-activity { background: var(--surface); }
+.sec-activity .panel-head select { width: auto; }
+.ac-warn { border-color: var(--warn); background: var(--warn-soft); }
+.ac-scroll { overflow-x: auto; margin-top: 12px; -webkit-overflow-scrolling: touch; }
+.ac-grid { border-collapse: separate; border-spacing: 4px; font-size: 12px; }
+.ac-grid th { font-weight: 500; color: var(--muted); white-space: nowrap; padding: 0 2px; text-align: center; }
+.ac-grid th.ac-now { color: var(--accent); font-weight: 600; }
+.ac-grid th.ac-name { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1; padding-right: 10px; min-width: 120px; }
+.ac-grid tbody th.ac-name { display: grid; gap: 1px; font-size: 13px; }
+.ac-grid tbody th.ac-name .muted { font-size: 11px; font-weight: 400; }
+.ac-grid td { padding: 0; }
+.ac-cell { display: block; width: 26px; height: 26px; border-radius: 5px; border: 1px solid transparent; padding: 0; cursor: pointer; }
+i.ac-cell { display: inline-block; width: 14px; height: 14px; border-radius: 3px; cursor: default; vertical-align: -2px; }
+.ac-cell.lv0 { background: var(--sunk); border-color: var(--line); }
+.ac-cell.lv0.quiet { border: 1.5px dashed var(--warn); }
+.ac-cell.lv1 { background: color-mix(in srgb, var(--good) 30%, var(--surface)); }
+.ac-cell.lv2 { background: color-mix(in srgb, var(--good) 55%, var(--surface)); }
+.ac-cell.lv3 { background: color-mix(in srgb, var(--good) 80%, var(--surface)); }
+.ac-cell.lv4 { background: var(--good); }
+.ac-cell.leave { background: repeating-linear-gradient(45deg, var(--leave-bg) 0 4px, var(--leave-line) 4px 7px); border-color: var(--leave-line); }
+.ac-cell.before { background: transparent; border: 1px dotted var(--line); cursor: default; }
+td.ac-now .ac-cell { outline: 2px solid var(--accent-soft); outline-offset: 1px; }
+.ac-cell.sel { outline: 2px solid var(--accent) !important; outline-offset: 1px; }
+.ac-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ac-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 12px; color: var(--muted); align-items: center; }
+.ac-leg { display: inline-flex; gap: 5px; align-items: center; }
+.ac-detail:empty { display: none; }
+.ac-detail .rp-card p { margin: 0; }
