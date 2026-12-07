@@ -1,6 +1,6 @@
 // Talks to the Google Apps Script backend (data lives in a Google Sheet in the supervisor's Drive).
 // Provides sign-in helpers and a small live data layer used by every page.
-import { API_URL } from "./config.js?v=20261207-1330";
+import { API_URL } from "./config.js?v=20261207-1415";
 
 export const configured = !String(API_URL).startsWith("PASTE_") && /^https:\/\//.test(API_URL);
 const TOKEN_KEY = "phdlog.token";
@@ -52,7 +52,13 @@ let lab = [];
 export function labMembers() { return lab; }
 
 /** Runs a server action that changes data (e.g. a review comment), then refreshes so everyone's view updates. */
-export async function act(name, payload) { const j = await call(name, payload || {}); await sync(); return j; }
+export async function act(name, payload) {
+  const j = await call(name, payload || {});
+  // The server sent back the changed record and nothing else changed meanwhile: use it, no second trip to the server.
+  if (j.path && j.data && j.prevRev && j.prevRev === rev && !syncing) { cache.set(j.path, j.data); rev = j.rev; emit(); }
+  else await sync();
+  return j;
+}
 
 /** Your personal calendar feed link (subscribe to it in Google Calendar, iPhone or Outlook). reset = make a new link. */
 export async function calendarFeed(reset) { const j = await call("calFeed", { reset: !!reset }); return API_URL + "?cal=" + j.key; }

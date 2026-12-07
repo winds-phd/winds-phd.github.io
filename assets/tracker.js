@@ -1,4 +1,4 @@
-import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261207-1330";
+import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261207-1415";
 
 const COURSES = ["PhD", "Masters", "B-Tech"];
 function courseOf(s) { return s.course || (COURSES.includes(s.stage) ? s.stage : "PhD"); }
@@ -979,21 +979,47 @@ function reportBody(r) {
     r.next ? h("div", { class: "rp-row" }, h("span", { class: "rp-k", text: "Next" }), h("span", { class: "rp-v", text: r.next })) : null,
     r.blockers ? h("div", { class: "rp-row blk" }, h("span", { class: "rp-k", text: "Blockers" }), h("span", { class: "rp-v", text: r.blockers })) : null);
 }
-function replyStamp(r) { return r.supComment ? "✓ Reply sent" + (r.supCommentAt ? " · " + fmtD(localDate(r.supCommentAt)) + ", " + new Date(r.supCommentAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "") : ""; }
+/** The conversation under a report: the older single "supComment" reply first, then every reply in order. */
+function reportReplies(r) {
+  const out = Array.isArray(r.replies) ? r.replies.slice() : [];
+  if (r.supComment) out.unshift({ text: r.supComment, at: r.supCommentAt || r.updatedAt || 0, by: "supervisor", byRole: "supervisor", byName: "Supervisor" });
+  return out;
+}
+function replyMine(x) { return x.by === S.uid || (S.isOwner && x.byRole === "supervisor"); }
+/** Thread + a box for a new reply. Used by the supervisor and by the report's own student. */
 function replyBox(sid, r) {
-  const ta = h("textarea", { rows: "2", maxlength: "2000", placeholder: "Reply to this report (optional)…", "data-reply": sid + "/" + r.id }); ta.value = r.supComment || "";
-  const note = h("span", { class: "rp-saved", role: "status", text: replyStamp(r) });
-  const btn = h("button", { class: "btn small", type: "button", text: r.supComment ? "Update reply" : "Send reply" });
+  const list = reportReplies(r);
+  const thread = h("div", { class: "rv-thread rp-thread" }, ...list.map(x => {
+    const del = replyMine(x) && (S.isOwner || S.canWrite) ? h("button", { class: "msg-del", type: "button", text: "Delete", "aria-label": "Delete this reply" }) : null;
+    if (del) { let armed = null; del.onclick = async () => {
+      if (!armed) { del.textContent = "Confirm delete"; del.classList.add("armed"); armed = setTimeout(() => { armed = null; del.textContent = "Delete"; del.classList.remove("armed"); }, 4000); return; }
+      clearTimeout(armed); del.disabled = true; say("Deleting…");
+      try { await act("reportReply", { key: sid, week: r.id, removeAt: x.at }); say("Reply deleted"); renderDetail(); } catch (e) { say(e.message || "Couldn't delete the reply."); del.disabled = false; }
+    }; }
+    return h("div", { class: "rv-c" + (replyMine(x) ? " me" : "") },
+      h("div", { class: "rv-c-head" }, h("b", { text: replyMine(x) ? "You" : x.byRole === "supervisor" ? "Supervisor" : x.byName || "Student" }), h("span", { class: "muted", text: x.at ? fmtD(localDate(x.at)) + " " + msgTime(x.at) : "" }), del),
+      h("div", { class: "rv-c-text", text: x.text }));
+  }));
+  const canPost = S.isOwner || S.canWrite;
+  if (!canPost) return list.length ? thread : null;
+  const ta = h("textarea", { rows: "2", maxlength: "4000", placeholder: S.isOwner ? (list.length ? "Write another reply…" : "Reply to this report…") : "Reply to your supervisor…", "data-reply": sid + "/" + r.id });
+  const note = h("span", { class: "rp-saved", role: "status" });
+  const btn = h("button", { class: "btn small", type: "button", text: "Send reply" });
   btn.onclick = async () => {
     const v = ta.value.trim();
-    if (!v && !r.supComment) { note.className = "rp-saved bad"; note.textContent = "Write a reply first."; return; }
-    if (v === (r.supComment || "")) { note.className = "rp-saved"; note.textContent = "No changes to send. " + replyStamp(r); return; }
+    if (!v) { note.className = "rp-saved bad"; note.textContent = "Write a reply first."; ta.focus(); return; }
     btn.disabled = true; ta.readOnly = true; btn.textContent = "Sending…"; note.className = "rp-saved"; note.textContent = "";
-    const ok = await write(db => db.doc("students/" + sid + "/reports/" + r.id).update({ supComment: v, supCommentAt: Date.now() }), v ? "Reply sent. The student has been notified." : "Reply removed");
-    if (!ok) { btn.disabled = false; ta.readOnly = false; btn.textContent = r.supComment ? "Update reply" : "Send reply"; note.className = "rp-saved bad"; note.textContent = "Not sent. Check your connection and try again."; return; }
-    btn.blur(); renderDetail();   // redraw the card with the saved reply
+    try {
+      await act("reportReply", { key: sid, week: r.id, text: v });
+      say(S.isOwner ? "Reply sent. The student has been notified." : "Reply sent to your supervisor.");
+      btn.blur(); renderDetail();   // redraw: the reply now shows in the thread and the box is empty again
+    } catch (e) {
+      btn.disabled = false; ta.readOnly = false; btn.textContent = "Send reply";
+      note.className = "rp-saved bad"; note.textContent = (e && e.message) || "Not sent. Check your connection and try again.";
+    }
   };
-  return h("div", { class: "rp-reply" }, ta, h("div", null, h("span", { class: "rp-send" }, btn, note), reportDelBtn(sid, r)));
+  return h("div", { class: "rp-reply" }, list.length ? thread : null, ta,
+    h("div", null, h("span", { class: "rp-send" }, btn, note), S.isOwner ? reportDelBtn(sid, r) : null));
 }
 /** Supervisor only: delete a weekly report (two clicks; students can't delete reports). */
 function reportDelBtn(sid, r) {
@@ -1053,12 +1079,11 @@ function refreshProgress(s) {
   }
   const typing = document.activeElement && list.contains(document.activeElement);
   if (!typing) {
-    const past = (S.reports || []).filter(r => r.studentId === s.id && (S.isOwner || r.id !== w || r.supComment)).sort((a, b) => b.id.localeCompare(a.id));
+    const past = (S.reports || []).filter(r => r.studentId === s.id && (S.isOwner || r.id !== thisW || reportReplies(r).length)).sort((a, b) => b.id.localeCompare(a.id));
     list.replaceChildren(...(past.length ? past.slice(0, 12).map(r => h("div", { class: "rp-card" },
         h("div", { class: "rp-head" }, h("b", { text: "Week of " + weekLabel(r.id) }), h("span", { class: "muted", text: "submitted " + fmtD(localDate(r.submittedAt || Date.now())) })),
         reportBody(r),
-        r.supComment && !S.isOwner ? h("div", { class: "fb fb-inline" }, h("span", { class: "fb-tag", text: "Supervisor" }), h("span", { text: r.supComment })) : null,
-        S.isOwner ? replyBox(s.id, r) : null))
+        replyBox(s.id, r)))
       : [h("p", { class: "note", text: S.isOwner ? "No reports from " + s.name + " yet." : "Earlier reports will appear here." })]));
   }
   refreshGoals(s);

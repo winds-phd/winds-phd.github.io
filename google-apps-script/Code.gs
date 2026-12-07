@@ -92,7 +92,7 @@ function doPost(e) {
 
 function fail_(code, message) { const e = new Error(message); e.apiCode = code; throw e; }
 
-const WRITE_ACTIONS = { reviewComment: 1, reviewStatus: 1, resetWithToken: 1, setup: 1, register: 1, resetSecret: 1, set: 1, update: 1, delete: 1, add: 1, login: 1, logout: 1 };
+const WRITE_ACTIONS = { reportReply: 1, reviewComment: 1, reviewStatus: 1, resetWithToken: 1, setup: 1, register: 1, resetSecret: 1, set: 1, update: 1, delete: 1, add: 1, login: 1, logout: 1 };
 
 function handle_(req) {
   const action = String(req.action || "");
@@ -212,6 +212,7 @@ function dispatch_(action, req) {
     case "upload": return uploadFile_(writer_(req), req);
     case "calFeed": return calFeed_(requireUser_(req), !!req.reset);
     case "reviewComment": return reviewComment_(writer_(req), req);
+    case "reportReply": return reportReply_(writer_(req), req);
     case "reviewStatus": return reviewStatus_(writer_(req), req);
     case "file": return getFile_(requireUser_(req), req);
 
@@ -1127,11 +1128,36 @@ function cleanReport_(u, week, cur, d) {
     if (week > thisMon || week < addDaysStr_(thisMon, -7)) fail_("invalid-argument", "You can fill in this week's or last week's report only.");
     const out = { done: t(d.done), next: t(d.next), blockers: t(d.blockers), submittedAt: cur && cur.submittedAt ? cur.submittedAt : Date.now(), updatedAt: Date.now() };
     if (!out.done && !out.next) fail_("invalid-argument", "Write what you did this week and what's next.");
-    ["supComment", "supCommentAt"].forEach(k => { if (cur && cur[k]) out[k] = cur[k]; });
+    ["supComment", "supCommentAt", "replies"].forEach(k => { if (cur && cur[k]) out[k] = cur[k]; });
     return out;
   }
   const out = Object.assign({}, cur || {}, { supComment: t(d.supComment), supCommentAt: Date.now() });
   return out;
+}
+/** A conversation under a weekly report: the supervisor and the report's own student can post replies (and delete their own). */
+function reportReply_(u, req) {
+  const key = String(req.key || ""), week = String(req.week || ""), path = "students/" + key + "/reports/" + week;
+  if (u.role === "student" && u.login.slice(8) !== key) fail_("permission-denied", "You can reply only under your own reports.");
+  const r = getDoc_(path); if (!r) fail_("not-found", "This report no longer exists. It may have been deleted.");
+  let replies = Array.isArray(r.replies) ? r.replies.slice() : [];
+  if (r.supComment) { replies.unshift({ text: r.supComment, at: r.supCommentAt || r.updatedAt || Date.now(), by: "supervisor", byRole: "supervisor", byName: "Supervisor" }); r.supComment = ""; r.supCommentAt = ""; }   // older single reply becomes the first message
+  const who = u.role === "supervisor" ? "Supervisor" : (u.name || "Student"), wk = "week of " + niceWhen_(week, "").replace(/ \d{4}$/, "");
+  if (req.removeAt) {
+    const i = replies.findIndex(x => Number(x.at) === Number(req.removeAt));
+    if (i < 0) fail_("not-found", "That reply was already removed.");
+    if (u.role !== "supervisor" && replies[i].by !== u.login) fail_("permission-denied", "You can delete only your own replies.");
+    replies.splice(i, 1);
+  } else {
+    const text = String(req.text || "").trim();
+    if (!text) fail_("invalid-argument", "Write a reply first.");
+    if (text.length > 4000) fail_("invalid-argument", "Keep a reply under 4000 characters.");
+    replies.push({ text: text, at: Date.now(), by: u.login, byRole: u.role, byName: who });
+    safely_(() => logActivity_({ actor: u.login, actorName: who, role: u.role, student: key, scope: "student", tab: "progress",
+      text: (u.role === "supervisor" ? "Supervisor replied to your weekly report (" : who + " replied about the weekly report (") + wk + "): " + (text.length > 120 ? text.slice(0, 120) + "…" : text) }));
+  }
+  const prevRev = currentRev_();
+  r.replies = replies; putDoc_(path, r);
+  return { prevRev: prevRev, rev: bumpRev_(), path: path, data: r };   // the page can show the new thread without reloading everything
 }
 function remindLastWeek_(today) {
   const monday = addDaysStr_(today, -7), sunday = addDaysStr_(today, -1), props = PropertiesService.getScriptProperties(), flag = "RPT_LATE_" + monday;

@@ -707,3 +707,13 @@ td.ac-now .ac-cell { outline: 2px solid var(--accent-soft); outline-offset: 1px;
 .ac-leg { display: inline-flex; gap: 5px; align-items: center; }
 .ac-detail:empty { display: none; }
 .ac-detail .rp-card p { margin: 0; }
+/* report reply threads: one column, oldest first */
+.rv-thread.rp-thread { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; margin: 4px 0 2px; }
+.rp-thread .rv-c { max-width: min(100%, 640px); }
+.rp-thread .rv-c-head .msg-del { margin-left: auto; }
+/* goals box: the semester drop-down must not push the page wider on phones */
+.panel.sec-progress { min-width: 0; }
+.sec-progress .inline-label { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.sec-progress .inline-label select { min-width: 0; max-width: 100%; width: auto; }
+.panel.sec-progress { grid-template-columns: minmax(0, 1fr); }
+.gl-add input { min-width: 0; flex: 1 1 auto; }
