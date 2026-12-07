@@ -649,7 +649,10 @@ details.task.review { background: var(--surface); }
 .rp-row.blk .rp-v { color: var(--bad); }
 .rp-reply { display: grid; gap: 6px; }
 .rp-reply textarea { width: 100%; }
-.rp-reply > div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+.rp-reply > div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
+.rp-send { display: inline-flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.rp-saved { font-size: 0.85rem; color: var(--good); }
+.rp-saved.bad { color: var(--bad); }
 .week-nav { align-items: center; }
 .week-label { font-weight: 500; min-width: 170px; text-align: center; }
 .rw-summary { padding: 10px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--mine-line); }

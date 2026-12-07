@@ -1,4 +1,4 @@
-import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261205-0025";
+import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261207-1330";
 
 const COURSES = ["PhD", "Masters", "B-Tech"];
 function courseOf(s) { return s.course || (COURSES.includes(s.stage) ? s.stage : "PhD"); }
@@ -114,8 +114,11 @@ let statusT;
 function say(msg) { const el = document.getElementById("status"); el.textContent = msg; el.hidden = false; clearTimeout(statusT); statusT = setTimeout(() => el.hidden = true, 4000); }
 async function write(fn, okMsg) {
   if (!S.db) { say("Saving isn't available in this view."); return false; }
-  try { await fn(S.db); if (okMsg) say(okMsg); return true; }
+  // Saving goes to Google and can take a few seconds: say so at once, so a click never looks ignored.
+  const slow = setTimeout(() => { const el = document.getElementById("status"); el.textContent = "Saving…"; el.hidden = false; clearTimeout(statusT); }, 250);
+  try { await fn(S.db); clearTimeout(slow); if (okMsg) say(okMsg); else document.getElementById("status").hidden = true; return true; }
   catch (e) {
+    clearTimeout(slow);
     if (e && e.code === "permission-denied") say("You don't have permission to change this record. Try signing out and in again.");
     else if (e && e.code === "resource-exhausted") say("The database quota is used up for today. Try again tomorrow.");
     else if (e && e.code === "unauthenticated") { location.href = "index.html"; }
@@ -976,12 +979,21 @@ function reportBody(r) {
     r.next ? h("div", { class: "rp-row" }, h("span", { class: "rp-k", text: "Next" }), h("span", { class: "rp-v", text: r.next })) : null,
     r.blockers ? h("div", { class: "rp-row blk" }, h("span", { class: "rp-k", text: "Blockers" }), h("span", { class: "rp-v", text: r.blockers })) : null);
 }
+function replyStamp(r) { return r.supComment ? "✓ Reply sent" + (r.supCommentAt ? " · " + fmtD(localDate(r.supCommentAt)) + ", " + new Date(r.supCommentAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "") : ""; }
 function replyBox(sid, r) {
   const ta = h("textarea", { rows: "2", maxlength: "2000", placeholder: "Reply to this report (optional)…", "data-reply": sid + "/" + r.id }); ta.value = r.supComment || "";
-  return h("div", { class: "rp-reply" }, ta, h("div", null, h("button", { class: "btn small", type: "button", text: r.supComment ? "Update reply" : "Send reply", onclick: async () => {
-    const v = ta.value.trim(); if (!v && !r.supComment) { say("Write a reply first."); return; }
-    await write(db => db.doc("students/" + sid + "/reports/" + r.id).update({ supComment: v }), v ? "Reply sent" : "Reply removed");
-  } }), reportDelBtn(sid, r)));
+  const note = h("span", { class: "rp-saved", role: "status", text: replyStamp(r) });
+  const btn = h("button", { class: "btn small", type: "button", text: r.supComment ? "Update reply" : "Send reply" });
+  btn.onclick = async () => {
+    const v = ta.value.trim();
+    if (!v && !r.supComment) { note.className = "rp-saved bad"; note.textContent = "Write a reply first."; return; }
+    if (v === (r.supComment || "")) { note.className = "rp-saved"; note.textContent = "No changes to send. " + replyStamp(r); return; }
+    btn.disabled = true; ta.readOnly = true; btn.textContent = "Sending…"; note.className = "rp-saved"; note.textContent = "";
+    const ok = await write(db => db.doc("students/" + sid + "/reports/" + r.id).update({ supComment: v, supCommentAt: Date.now() }), v ? "Reply sent. The student has been notified." : "Reply removed");
+    if (!ok) { btn.disabled = false; ta.readOnly = false; btn.textContent = r.supComment ? "Update reply" : "Send reply"; note.className = "rp-saved bad"; note.textContent = "Not sent. Check your connection and try again."; return; }
+    btn.blur(); renderDetail();   // redraw the card with the saved reply
+  };
+  return h("div", { class: "rp-reply" }, ta, h("div", null, h("span", { class: "rp-send" }, btn, note), reportDelBtn(sid, r)));
 }
 /** Supervisor only: delete a weekly report (two clicks; students can't delete reports). */
 function reportDelBtn(sid, r) {
