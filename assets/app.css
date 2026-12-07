@@ -647,9 +647,10 @@ details.task.review { background: var(--surface); }
 .rp-k { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding-top: 3px; }
 .rp-v { white-space: pre-wrap; overflow-wrap: anywhere; }
 .rp-row.blk .rp-v { color: var(--bad); }
-.rp-reply { display: grid; gap: 6px; }
+.rp-reply { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; padding-top: 10px; margin-top: 2px; border-top: 1px solid var(--line); }
+.rp-reply-main { display: grid; gap: 8px; min-width: 0; }
 .rp-reply textarea { width: 100%; }
-.rp-reply > div { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
+.rp-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
 .rp-send { display: inline-flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .rp-saved { font-size: 0.85rem; color: var(--good); }
 .rp-saved.bad { color: var(--bad); }
@@ -708,8 +709,9 @@ td.ac-now .ac-cell { outline: 2px solid var(--accent-soft); outline-offset: 1px;
 .ac-detail:empty { display: none; }
 .ac-detail .rp-card p { margin: 0; }
 /* report reply threads: one column, oldest first */
-.rv-thread.rp-thread { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; margin: 4px 0 2px; }
-.rp-thread .rv-c { max-width: min(100%, 640px); }
+.rv-thread.rp-thread { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; }
+.rp-thread .rv-c { min-width: 0; }
+.rp-thread .rv-c:hover .msg-del { opacity: 1; }
 .rp-thread .rv-c-head .msg-del { margin-left: auto; }
 /* goals box: the semester drop-down must not push the page wider on phones */
 .panel.sec-progress { min-width: 0; }
@@ -717,3 +719,6 @@ td.ac-now .ac-cell { outline: 2px solid var(--accent-soft); outline-offset: 1px;
 .sec-progress .inline-label select { min-width: 0; max-width: 100%; width: auto; }
 .panel.sec-progress { grid-template-columns: minmax(0, 1fr); }
 .gl-add input { min-width: 0; flex: 1 1 auto; }
+@media (max-width: 560px) {
+  .rp-reply { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+}

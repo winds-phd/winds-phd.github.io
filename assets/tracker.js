@@ -1,4 +1,4 @@
-import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261207-1415";
+import { db, configured, currentUser, isSupervisor, keyFromUser, signOut, setupNotice, resetStudentSecret, onActivity, labMembers, uploadFile, fileUrl, calendarFeed, act } from "./core.js?v=20261207-1430";
 
 const COURSES = ["PhD", "Masters", "B-Tech"];
 function courseOf(s) { return s.course || (COURSES.includes(s.stage) ? s.stage : "PhD"); }
@@ -1001,7 +1001,8 @@ function replyBox(sid, r) {
       h("div", { class: "rv-c-text", text: x.text }));
   }));
   const canPost = S.isOwner || S.canWrite;
-  if (!canPost) return list.length ? thread : null;
+  const row = (...kids) => h("div", { class: "rp-reply" }, h("span", { class: "rp-k", text: "Replies" }), h("div", { class: "rp-reply-main" }, ...kids));
+  if (!canPost) return list.length ? row(thread) : null;
   const ta = h("textarea", { rows: "2", maxlength: "4000", placeholder: S.isOwner ? (list.length ? "Write another reply…" : "Reply to this report…") : "Reply to your supervisor…", "data-reply": sid + "/" + r.id });
   const note = h("span", { class: "rp-saved", role: "status" });
   const btn = h("button", { class: "btn small", type: "button", text: "Send reply" });
@@ -1018,8 +1019,8 @@ function replyBox(sid, r) {
       note.className = "rp-saved bad"; note.textContent = (e && e.message) || "Not sent. Check your connection and try again.";
     }
   };
-  return h("div", { class: "rp-reply" }, list.length ? thread : null, ta,
-    h("div", null, h("span", { class: "rp-send" }, btn, note), S.isOwner ? reportDelBtn(sid, r) : null));
+  return row(list.length ? thread : null, ta,
+    h("div", { class: "rp-actions" }, h("span", { class: "rp-send" }, btn, note), S.isOwner ? reportDelBtn(sid, r) : null));
 }
 /** Supervisor only: delete a weekly report (two clicks; students can't delete reports). */
 function reportDelBtn(sid, r) {
